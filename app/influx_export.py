@@ -66,6 +66,8 @@ _KIND_BY_PURCHASE = {
     # AliExpress's lines (app/importers/aliexpress.py): anything at all, sold
     # by third-party sellers -- a marketplace, not a shop's own range.
     stats.ALIEXPRESS_ORDER_TYPE: "marketplace",
+    # Netflix's billed periods (app/importers/netflix.py): a subscription.
+    stats.NETFLIX_PAYMENT_TYPE: "subscription",
 }
 # Reading/listening item type -> (tracker, kind of media).
 _READING_TRACKER = {

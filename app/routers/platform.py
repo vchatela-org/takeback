@@ -694,7 +694,8 @@ def reading(
 
 
 # ────────────────────────────────────────────────
-# Vidéo (Prime Video): what was watched, on which device, and when
+# Vidéo (Prime Video, Netflix): what was watched, on which device, by which
+# profile, and when
 # ────────────────────────────────────────────────
 
 @router.get("/video", response_class=HTMLResponse)
@@ -714,6 +715,7 @@ def video(
     dashboard = stats.build_video_dashboard(rows, granularity)
     titles = stats.build_video_titles(rows, limit=None)
     devices = stats.build_video_devices(rows)
+    profiles = stats.build_video_profiles(rows)
     days = stats.video_days(rows)
     heatmap = stats.build_video_heatmap(rows)
 
@@ -725,6 +727,9 @@ def video(
         "title_count": len(titles),
         "devices": devices,
         "device_max": devices[0]["minutes"] if devices else 0,
+        "profiles": profiles,
+        "profile_max": profiles[0]["minutes"] if profiles else 0,
+        "video_types": stats.VIDEO_ITEM_TYPES,
         "total_minutes_label": stats.format_duration_minutes(dashboard["total_minutes"]),
         "view_days": len(days),
         "per_day_label": stats.format_duration_minutes(dashboard["total_minutes"] / len(days)) if days else None,

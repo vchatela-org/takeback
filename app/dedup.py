@@ -83,6 +83,15 @@ VOLATILE_FIELDS = {
     # next export -- its state and closing move, the amount paid does not.
     "aliexpress_order": ("Statut", "Clôture", "Clôturée le"),
     "aliexpress_unpaid_order": ("Statut", "Clôture", "Clôturée le"),
+    # Netflix: only a title's latest view carries its latest position, every
+    # earlier one reads "Not latest view" -- which one that is moves with every
+    # new view. A billing row's next billing date and status move with the
+    # following charge; a device keeps being used, or gets deactivated.
+    "netflix_view": ("Dernière position",),
+    "netflix_payment": ("Statut", "Prochaine facturation"),
+    "netflix_billing_event": ("Statut", "Prochaine facturation"),
+    "netflix_device": ("Dernier visionnage", "Désactivé le"),
+    "netflix_subscription": ("Fermé le", "Résiliation par l'abonné"),
 }
 # Item types dated by their latest occurrence rather than their creation (a
 # LinkedIn Learning course is dated by its last viewing): that date moves
@@ -112,6 +121,9 @@ VOLATILE_FIELDS_BY_SOURCE = {
 VOLATILE_FIELDS_BY_SOURCE.update({
     ("aliexpress", "aliexpress_dispute"): ALL_FIELDS,
     ("aliexpress", "profile"): ALL_FIELDS,
+    # A Netflix profile's settings (maturity, language, autoplay) can change at
+    # any time: its name and creation date identify it.
+    ("netflix", "netflix_profile"): ALL_FIELDS,
 })
 
 _CHUNK = 5000
