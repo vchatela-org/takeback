@@ -99,8 +99,13 @@ def _of(items, item_type):
 def test_helpers():
     assert artist_of("Some Artist - Topic") == "Some Artist" and artist_of("Atelier Démo") == "Atelier Démo"
     assert video_id_of("https://music.youtube.com/watch?v=abc123DEF_-") == "abc123DEF_-"
+    assert video_id_of("https://www.youtube.com/watch?v=abc123DEF_-") == "abc123DEF_-"
     assert video_id_of("https://youtu.be/abc123DEF_-") == "abc123DEF_-"
     assert video_id_of("https://example.com/watch?v=abc123DEF_-") is None
+    # the host must be youtube.com itself or a subdomain, not a look-alike
+    assert video_id_of("https://notyoutube.com/watch?v=abc123DEF_-") is None
+    assert video_id_of("https://youtube.com.evil.example/watch?v=abc123DEF_-") is None
+    assert video_id_of("https://fakeyoutu.be/abc123DEF_-") is None
     assert is_music_play(f"YouTube{NBSP}Music", None, None)
     assert is_music_play("YouTube", "https://music.youtube.com/watch?v=x", None)
     assert not is_music_play("YouTube", "https://www.youtube.com/watch?v=x", "Atelier Démo")

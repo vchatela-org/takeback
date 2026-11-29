@@ -272,10 +272,10 @@ def video_id_of(link: Optional[str]) -> Optional[str]:
     if not link:
         return None
     parsed = urlparse(link)
-    host = parsed.netloc.lower()
-    if host.endswith("youtu.be"):
+    host = (parsed.hostname or "").lower()
+    if host == "youtu.be":
         vid = parsed.path.strip("/")
-    elif "youtube.com" in host:
+    elif host == "youtube.com" or host.endswith(".youtube.com"):
         vid = (parse_qs(parsed.query).get("v") or [""])[0]
     else:
         return None
