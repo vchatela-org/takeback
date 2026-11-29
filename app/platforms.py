@@ -12,7 +12,7 @@ from typing import Iterable, List
 from app import importers
 from app.stats import (
     CAREER_ITEM_TYPES, DISH_VIEW_TYPES, FORMULA_VIEW_TYPES, LIBRARY_VIEW_TYPES, MUSIC_VIEW_TYPES, NETWORK_ITEM_TYPES,
-    PURCHASE_LINE_ITEM_TYPES, READING_ITEM_TYPES, USAGE_VIEW_TYPES, VIDEO_ITEM_TYPES,
+    PURCHASE_LINE_ITEM_TYPES, READING_ITEM_TYPES, RIDE_ITEM_TYPES, USAGE_VIEW_TYPES, VIDEO_ITEM_TYPES,
 )
 
 
@@ -73,6 +73,10 @@ _PLATFORMS = {
     # Netflix's request page has an address of its own, like Reddit's: the
     # hint is that address, the same in every language.
     "netflix": Platform("netflix", "Netflix", "bi-film", "#e50914", "netflix.com/account/getmyinfo"),
+    # Uber's privacy center has an address of its own, like Reddit's: the hint
+    # is that address, the same in every language. Uber's own black would
+    # vanish in the dark theme: the accent is Uber Eats' green.
+    "uber": Platform("uber", "Uber", "bi-car-front", "#06c167", "myprivacy.uber.com"),
 }
 
 # Shown greyed out, as coming next, until an import module reads their export.
@@ -121,6 +125,7 @@ DISHES = View("dishes", "Plats", "bi-egg-fried", "/dishes", "view.dishes")
 READING = View("reading", "Lecture & écoute", "bi-book", "/reading", "view.reading")
 VIDEO = View("video", "Vidéo", "bi-play-btn", "/video", "view.video")
 MUSIC = View("music", "Musique", "bi-music-note-beamed", "/music", "view.music")
+RIDES = View("rides", "Courses", "bi-car-front", "/rides", "view.rides")
 LIBRARY = View("library", "Bibliothèque", "bi-bookshelf", "/library", "view.library")
 USAGE = View("usage", "Usages", "bi-compass", "/usage", "view.usage")
 ACTIVITY = View("activity", "Activité", "bi-activity", "/activity", "view.activity")
@@ -149,6 +154,8 @@ def available_views(item_types: Iterable[str]) -> List[View]:
         views.append(VIDEO)
     if types & set(MUSIC_VIEW_TYPES):
         views.append(MUSIC)
+    if types & set(RIDE_ITEM_TYPES):
+        views.append(RIDES)
     if types & set(LIBRARY_VIEW_TYPES):
         views.append(LIBRARY)
     if types & set(USAGE_VIEW_TYPES):

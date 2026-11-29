@@ -796,6 +796,59 @@ def music(
 
 
 # ────────────────────────────────────────────────
+# Courses (Uber): how many rides, how far, where to, and when
+# ────────────────────────────────────────────────
+
+@router.get("/rides", response_class=HTMLResponse)
+def rides(
+    source: str, request: Request,
+    granularity: str = "month", date_from: Optional[str] = None, date_to: Optional[str] = None,
+    include_1970: bool = False,
+    db: Session = Depends(get_db),
+):
+    ctx = _page(request, db, source, "rides", include_1970)
+    if ctx is None:
+        return _to_overview(source)
+    granularity = _granularity(granularity)
+
+    period = (parse_date(date_from), parse_date(date_to, end_of_day=True))
+    all_rows = crud.get_dashboard_rows(db, source, stats.RIDE_ITEM_TYPES, include_1970=include_1970)
+    rows = stats.in_period(all_rows, *period)
+    canceled = stats.in_period(
+        crud.get_dashboard_rows(db, source, stats.RIDE_CANCELED_TYPES, include_1970=include_1970), *period)
+    dashboard = stats.build_ride_dashboard(rows, granularity)
+    services = stats.build_ride_ranking(rows, "service", limit=None)
+    cities = stats.build_ride_ranking(rows, "city", limit=None)
+    destinations = stats.build_ride_ranking(rows, "destination", limit=10)
+    days = stats.video_days(rows)
+    heatmap = stats.build_music_heatmap(rows)
+    trips = dashboard["total_trips"]
+
+    ctx.update(_period_context(date_from, date_to, _years_of(all_rows)))
+    ctx.update({
+        "granularity": granularity,
+        "dashboard": dashboard,
+        "services": services[:10],
+        "cities": cities[:10],
+        "city_count": len(cities),
+        "destinations": destinations,
+        "canceled_count": len(canceled),
+        "ride_types": stats.RIDE_ITEM_TYPES,
+        "canceled_types": stats.RIDE_CANCELED_TYPES,
+        "total_minutes_label": stats.format_duration_minutes(dashboard["total_minutes"]),
+        "avg_km": round(dashboard["total_km"] / trips, 1) if trips else None,
+        "avg_spend": round(dashboard["total_spend"] / dashboard["priced_trips"], 2)
+        if dashboard["priced_trips"] and dashboard["total_spend"] else None,
+        "unpriced_trips": trips - dashboard["priced_trips"],
+        "ride_days": len(days),
+        "heatmap": heatmap,
+        "heatmap_max": max((max(row) for row in heatmap), default=0),
+        "weekday_names": stats.WEEKDAY_NAMES_FR,
+    })
+    return templates.TemplateResponse(request, "platform/rides.html", ctx)
+
+
+# ────────────────────────────────────────────────
 # Library (Kindle): every book owned, sent or read
 # ────────────────────────────────────────────────
 

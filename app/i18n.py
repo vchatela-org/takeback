@@ -87,6 +87,7 @@ CATALOGS: Dict[str, Dict[str, str]] = {
         "view.usage": "Usages",
         "view.video": "Vidéo",
         "view.music": "Musique",
+        "view.rides": "Courses",
 
         # Where to ask a platform for your export, shown on its page.
         "export.amazon": "Compte › Paramètres de confidentialité › Demander vos données",
@@ -127,6 +128,7 @@ CATALOGS: Dict[str, Dict[str, str]] = {
         "view.usage": "Usage",
         "view.video": "Video",
         "view.music": "Music",
+        "view.rides": "Rides",
 
         "export.amazon": "Account › Privacy settings › Request your data",
         "export.facebook": "Accounts Center › Download your information (JSON format)",
@@ -198,6 +200,14 @@ TYPE_LABELS: Dict[str, Dict[str, str]] = {
         "netflix_subscription": "Subscription",
         "netflix_device": "Device",
         "netflix_profile": "Profile",
+        # Uber.
+        "uber_trip": "Ride",
+        "uber_cancellation_fee": "Cancellation fee",
+        "uber_trip_canceled": "Cancelled ride",
+        "uber_eats_order": "Uber Eats order",
+        "uber_eats_canceled": "Cancelled Uber Eats order",
+        "uber_eats_item": "Ordered item",
+        "uber_support_message": "Support message",
         # Reddit.
         "announcement": "Announcement",
         "post_vote": "Post vote",

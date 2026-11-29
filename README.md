@@ -2,7 +2,7 @@
 
 Import, parse and browse the "download your data" exports the platforms give
 you (Facebook, Instagram, Google Takeout, Amazon, LinkedIn, Seazon, Zalando,
-Reddit, AliExpress, Netflix, and more to come) — a single self-hosted app.
+Reddit, AliExpress, Netflix, Uber, and more to come) — a single self-hosted app.
 
 ## Scope
 
@@ -20,7 +20,7 @@ Where a new source goes:
 
 | The source is... | It goes... | Examples |
 |---|---|---|
-| a platform's whole "your data" archive: many categories, text, made to be browsed | into Takeback, as an import module | Meta, Google Takeout, Amazon (Kindle and Audible included), LinkedIn, Seazon, Zalando, Reddit, AliExpress, Netflix, the Spotify export |
+| a platform's whole "your data" archive: many categories, text, made to be browsed | into Takeback, as an import module | Meta, Google Takeout, Amazon (Kindle and Audible included), LinkedIn, Seazon, Zalando, Reddit, AliExpress, Netflix, Uber, the Spotify export |
 | measurements to plot or cross-reference, from the source's API and/or its export file | into a dedicated sync tool, which writes to InfluxDB | Renpho, Whoop, MyTherapy, MyFitnessPal, Audiobookshelf (see [Tributary](https://github.com/vchatela-org/tributary)) |
 | a tool that already has its own storage and interface | nowhere: it stays as it is | garmin-grafana, Tautulli, Your Spotify |
 
@@ -97,7 +97,7 @@ earlier container that ran as root, hand it over once with
 
 1. On the **Imports** page, drop the `.zip` archive downloaded from Amazon,
    Facebook, Instagram (JSON format), Google Takeout, LinkedIn, Seazon, Zalando,
-   Reddit, AliExpress or Netflix. For an export split across several zips (common for Facebook on
+   Reddit, AliExpress, Netflix or Uber. For an export split across several zips (common for Facebook on
    large accounts), select them all at once: each file is sent in its own
    request (rather than one multi-gigabyte bundle) via `/imports/start` →
    `/imports/{id}/upload-file` × N → `/imports/{id}/finalize`, so nothing
@@ -255,7 +255,7 @@ everything else (sleep, sport, health...). With `TAKEBACK_INFLUXDB_URL`, a push
 | `MediaStats` | `reading_session` | Kindle and Audible sessions | `source` (`kindle`/`audible`), `kind` (`ebook`/`audiobook`), `device` | `minutes` (f), `sessions` (i), `pages` (i, Kindle), `title` (s) |
 | `MediaStats` | `book_finished` | finished Kindle books | `source`, `kind` | `count` (i), `title` (s) |
 | `MediaStats` | `music_play` | songs played on YouTube Music (Google Takeout) | `source` (`youtube_music`), `kind` (`music`) | `plays` (i), `title` (s), `artist` (s) |
-| `ShoppingStats` | `purchase` | purchase lines (Amazon, Seazon, Zalando and AliExpress orders, digital, Audible, Netflix billed periods) | `source`, `kind` (`retail`/`digital`/`audible`/`meal`/`fashion`/`marketplace`/`subscription`), `department`, `currency` | `amount` (f), `lines` (i), `orders` (i) |
+| `ShoppingStats` | `purchase` | purchase lines (Amazon, Seazon, Zalando and AliExpress orders, digital, Audible, Netflix billed periods, Uber rides and Uber Eats orders) | `source`, `kind` (`retail`/`digital`/`audible`/`meal`/`fashion`/`marketplace`/`subscription`/`ride`/`food_delivery`), `department`, `currency` | `amount` (f), `lines` (i), `orders` (i) |
 
 A song played carries no duration: Google's export dates each play and stops
 there. The Musique tab estimates one (a play lasts until the next one, within
@@ -283,7 +283,13 @@ periods (`netflix_payment`) arrive under `kind=subscription` and
 `source=netflix`, with `department` set to the plan paid for (what its importer
 names under "Offre"), one per billed period although Netflix's export writes
 each charge several times; a card check, a declined charge or a charge's other
-rows are kept in the app as `netflix_billing_event` and sent nowhere.
+rows are kept in the app as `netflix_billing_event` and sent nowhere. Uber's
+rides (`uber_trip`, and `uber_cancellation_fee` for a ride cancelled for a fee)
+arrive under `kind=ride` and `source=uber`, with `department` set to the product
+taken ("UberX", "Green"...) and the amount in the city's currency (fare plus
+tip); an Uber Eats order (`uber_eats_order`, its total, delivery and fees
+included) arrives under `kind=food_delivery` with `department=Uber Eats`. No
+address, city or restaurant leaves the app.
 
 Rules, all covered by `tests/test_influx_export.py`:
 
