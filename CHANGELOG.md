@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.0](https://github.com/vchatela-org/takeback/compare/v1.8.0...v1.9.0) (2026-11-29)
+
+
+### Features
+
+* **google:** Musique tab for YouTube Music, YouTube on the Vidéo tab ([#73](https://github.com/vchatela-org/takeback/issues/73)) ([b00a5a8](https://github.com/vchatela-org/takeback/commit/b00a5a81e50492f409721bd8bb79ab7dd74e8c2c))
+
 ## [1.8.0](https://github.com/vchatela-org/takeback/compare/v1.7.0...v1.8.0) (2026-11-29)
 
 
