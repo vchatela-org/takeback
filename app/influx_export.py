@@ -17,7 +17,7 @@ Privacy: InfluxDB has no authentication, Takeback sits behind a login.
 Only numbers and low-cardinality tags leave -- never a message, a search, a
 URL or a name. A text field exists only where a series declares it
 (`str` in its field types): book titles, so Grafana can say
-what was read -- a Kindle book named only by its ASIN gets the title its
+what was read, and the title and artist of a song played -- a Kindle book named only by its ASIN gets the title its
 orders or library give it (crud.get_titles_by_asin), and a personal
 document (Send to Kindle: a CV, a payslip...) never leaves under its own
 name, only as PERSONAL_DOCUMENT_TITLE. tests/test_influx_export.py fails
@@ -167,6 +167,15 @@ SERIES: List[Series] = [
         tags=lambda row: {"source": _READING_TRACKER[row.item_type][0], "kind": _READING_TRACKER[row.item_type][1]},
         fields=lambda row: {"count": 1, "title": row.title},
         field_types={"count": int, "title": str},
+    ),
+    # Songs played (YouTube Music, from Google Takeout): one point per play,
+    # no duration (the export has none: the Musique tab's is an estimate).
+    Series(
+        database="MediaStats", measurement="music_play", item_types=(stats.MUSIC_PLAY_TYPE,),
+        tags=lambda row: {"source": "youtube_music", "kind": "music"},
+        fields=lambda row: {"plays": 1, "title": row.fields.get("Titre"),
+                            "artist": row.fields.get(stats.MUSIC_ARTIST_FIELD)},
+        field_types={"plays": int, "title": str, "artist": str},
     ),
     # Purchase lines (Amazon), amounts in their own currency (never converted).
     Series(

@@ -122,7 +122,10 @@ def test_every_field_type_is_stable():
 
 # -- Privacy ------------------------------------------------------------------------
 
-ALLOWED_TEXT = {("MediaStats", "reading_session", "title"), ("MediaStats", "book_finished", "title")}
+ALLOWED_TEXT = {
+    ("MediaStats", "reading_session", "title"), ("MediaStats", "book_finished", "title"),
+    ("MediaStats", "music_play", "title"), ("MediaStats", "music_play", "artist"),
+}
 
 
 def test_only_opted_in_titles_leave_as_text(lines):
