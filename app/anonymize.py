@@ -33,7 +33,7 @@ from typing import Any, Optional
 from faker import Faker
 
 from app.database import anonymized_artifact
-from app.importers import aliexpress, linkedin, xlsx, zalando
+from app.importers import aliexpress, linkedin, netflix, xlsx, zalando
 
 # Field names (lowercased) whose string value is a person's name-like identity.
 NAME_KEYS = {
@@ -68,6 +68,10 @@ TEXT_DATE_FORMATS = (
 _FR_MONTHS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
               "septembre", "octobre", "novembre", "décembre")
 _FR_LONG_DATE_RE = re.compile(r"^(\d{1,2}) ([a-zà-ÿ]+) (\d{4})$", re.IGNORECASE)
+# A compact date ("20241101", Netflix's plan changes), within a plausible range.
+_YYYYMMDD_RE = re.compile(r"^(19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$")
+# A duration written as a clock ("0:42:13", "00:42:13").
+_CLOCK_RE = re.compile(r"^(\d{1,3}):([0-5]\d):([0-5]\d)$")
 # Generous upper bound (year ~2255) used only to detect the UNIT of a numeric
 # timestamp: a real epoch value in seconds never exceeds this, so anything
 # bigger is milliseconds/microseconds/nanoseconds and gets scaled down.
@@ -205,6 +209,19 @@ class Anonymizer:
         fake = random.uniform(floor, max(abs(num) * 2, floor + 1))
         return str(max(int(fake), floor)) if is_int else f"{fake:.2f}"
 
+    def _pseudo_clock(self, value: str) -> str:
+        """A duration written as a clock ("0:42:13", Netflix's time watched
+        and bookmarks) gets a random one of the same order of magnitude, like
+        any other number -- as text it would turn into a sentence, and the
+        anonymized copy would lose every watch time."""
+        match = _CLOCK_RE.match(value.strip())
+        if not match:
+            return self._pseudo_text(value)
+        hours, minutes, seconds = (int(part) for part in match.groups())
+        total = hours * 3600 + minutes * 60 + seconds
+        fake = random.randint(0, max(total * 2, 60))
+        return f"{fake // 3600:02d}:{fake % 3600 // 60:02d}:{fake % 60:02d}"
+
     def _pseudo_gps(self, value: Any) -> Any:
         if not isinstance(value, (int, float)):
             return value
@@ -222,6 +239,15 @@ class Anonymizer:
             if isinstance(value, str) and len(value) == 4 and value.isdigit() and 1900 <= int(value) <= 2100:
                 # A bare year (LinkedIn's studies), not an epoch value.
                 return str(int(value) + round(self._day_offset.days / 365))
+            if isinstance(value, str) and _YYYYMMDD_RE.match(value):
+                # A compact date (Netflix's plan changes: "20241101"), not an
+                # epoch value: read as one, it would be a day of 1970 and come
+                # out as a negative number. A real epoch in seconds has ten
+                # digits, never eight.
+                try:
+                    return (datetime.strptime(value, "%Y%m%d") + self._day_offset).strftime("%Y%m%d")
+                except ValueError:
+                    pass
             if isinstance(value, (int, float)) or (isinstance(value, str) and value.isdigit()):
                 num = float(value)
                 # Google in particular mixes epoch seconds, milliseconds,
@@ -337,7 +363,7 @@ class Anonymizer:
         return value  # numbers/bools/null: structural (counts, flags, schema-level values)
 
 
-def _anonymize_csv_row(anonymizer: Anonymizer, row: list, columns: list) -> list:
+def _anonymize_csv_row(anonymizer: Anonymizer, row: list, columns: list, cell_rule=None) -> list:
     """One CSV row, cell by cell: a date/time-like column (by name) is jittered
     the same way JSON timestamps are (real per-row dates, chronological order
     preserved), and any other cell that is a bare number gets a random
@@ -347,28 +373,39 @@ def _anonymize_csv_row(anonymizer: Anonymizer, row: list, columns: list) -> list
     duration-ish column NAMES against a keyword list kept needing a new keyword
     every time another real export turned up one more numeric column it didn't
     cover (Amazon alone: Total Owed, Quantity, Duration Ms, Book Length
-    Milliseconds, total_reading_millis...)."""
+    Milliseconds, total_reading_millis...).
+    `cell_rule(column, value)`: a platform's own treatment of some of its
+    columns (Netflix's, _netflix_cell), consulted first; None falls back to the
+    rule above."""
     new_row = []
     for i, cell in enumerate(row):
         if not cell:
             new_row.append(cell)
             continue
         col = columns[i] if i < len(columns) else ""
+        if cell_rule is not None:
+            ruled = cell_rule(col, cell)
+            if ruled is not None:
+                new_row.append(ruled)
+                continue
         # "time" alone also catches "timestamp" (Kindle's
         # start_timestamp/end_timestamp, missing a "date" substring) and
         # "Start Time"/"Device Record Time"-style columns seen across several
         # real Amazon files. LinkedIn names its date columns "Connected On",
         # "Sent At"... Zalando's are French ("Compte créé le"), and Reddit's
-        # snake_case ("sent_at", "read_at").
-        if "date" in col or "time" in col or col.endswith((" on", " at", "_at", " le")):
+        # snake_case ("sent_at", "read_at"), Netflix's end in "Ts" ("Event Utc
+        # Ts", "Subscription Opened Ts").
+        if "date" in col or "time" in col or col.endswith((" on", " at", "_at", " le", " ts")):
             new_row.append(str(anonymizer._jitter_timestamp(cell)))
+        elif _CLOCK_RE.match(cell.strip()):
+            new_row.append(anonymizer._pseudo_clock(cell))
         else:
             new_row.append(anonymizer._pseudo_amount(cell))
     return new_row
 
 
 def _anonymize_csv(anonymizer: Anonymizer, text: str, escapechar: Optional[str] = None,
-                   header: Optional[tuple] = None) -> str:
+                   header: Optional[tuple] = None, cell_rule=None) -> str:
     """Keeps the header row (column names are structural) verbatim, then
     anonymizes each data cell (see _anonymize_csv_row). Without that dispatch a
     CSV export would have its Order Date and Total Owed columns turned into
@@ -397,7 +434,7 @@ def _anonymize_csv(anonymizer: Anonymizer, text: str, escapechar: Optional[str] 
             if not any(cell.strip() for cell in row):
                 writer.writerow(row)
                 continue
-            writer.writerow(_anonymize_csv_row(anonymizer, row, columns))
+            writer.writerow(_anonymize_csv_row(anonymizer, row, columns, cell_rule))
         return out.getvalue()
 
     # LinkedIn's Connections.csv opens with "Notes:", a note and a blank
@@ -418,8 +455,37 @@ def _anonymize_csv(anonymizer: Anonymizer, text: str, escapechar: Optional[str] 
     columns = [h.strip().lower() for h in file_header]
     writer.writerow(file_header)
     for row in rows[start + 1:]:
-        writer.writerow(_anonymize_csv_row(anonymizer, row, columns))
+        writer.writerow(_anonymize_csv_row(anonymizer, row, columns, cell_rule))
     return out.getvalue()
+
+
+def _netflix_cell(anonymizer: Anonymizer, column: str, value: str) -> Optional[str]:
+    """One cell of a Netflix CSV, by what its column is
+    (netflix.anonymization_kind); None leaves it to the generic CSV rule. The
+    replacements are consistent (the same profile, show or device gets the
+    same fake value throughout the archive), so the anonymized copy still
+    ranks watch time per profile, per show and per device."""
+    kind = netflix.anonymization_kind(column)
+    if kind == "profile":
+        return anonymizer._remember("profile:" + value, anonymizer._faker.first_name)
+    if kind == "title":
+        parts = []
+        for part in value.split(": "):
+            if netflix.SEASON_RE.match(part.strip()):
+                # "Saison 2", "Partie 1": structure, no one's data -- but only
+                # the keyword and its number are kept, never what follows.
+                match = re.match(r"^\S+(?:\s+\d+)?", part.strip())
+                parts.append(match.group(0) if match else part)
+            else:
+                parts.append(anonymizer._remember("title:" + part, lambda: anonymizer._faker.sentence(nb_words=3).rstrip(".")))
+        return ": ".join(parts)
+    if kind == "label":
+        return anonymizer._remember("label:" + value, lambda: anonymizer._faker.word().capitalize())
+    if kind == "enum":
+        return value if netflix.keeps_enum_value(column, value) else anonymizer._pseudo_text(value)
+    if kind == "amount":
+        return anonymizer._remember("amount:" + value, lambda: anonymizer._pseudo_amount(value))
+    return None
 
 
 _MONEY_NUMBER_RE = re.compile(r"\d[\d.,]*\d|\d")
@@ -513,8 +579,9 @@ def _anonymize_one_file(zf: zipfile.ZipFile, anonymizer: Anonymizer, paths: Path
             # Zalando's orders-products.csv has no header row: its first line is
             # an order line, so the column names have to come from the importer.
             header = zalando.csv_header_for(path) if source_key == "zalando" else None
+            cell_rule = (lambda col, val: _netflix_cell(anonymizer, col, val)) if source_key == "netflix" else None
             zf.writestr(new_rel, _anonymize_csv(
-                anonymizer, path.read_text(encoding="utf-8", errors="replace"), escapechar, header,
+                anonymizer, path.read_text(encoding="utf-8", errors="replace"), escapechar, header, cell_rule,
             ))
             return
         except Exception:

@@ -70,6 +70,9 @@ _PLATFORMS = {
         "aliexpress", "AliExpress", "bi-cart3", "#e62e04",
         "privacy.aliexpress.com/home#/request/backup",
     ),
+    # Netflix's request page has an address of its own, like Reddit's: the
+    # hint is that address, the same in every language.
+    "netflix": Platform("netflix", "Netflix", "bi-film", "#e50914", "netflix.com/account/getmyinfo"),
 }
 
 # Shown greyed out, as coming next, until an import module reads their export.

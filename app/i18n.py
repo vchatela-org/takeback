@@ -178,6 +178,18 @@ TYPE_LABELS: Dict[str, Dict[str, str]] = {
         "aliexpress_dispute": "Dispute",
         "aliexpress_review": "Review",
         "aliexpress_question": "Product question",
+        # Netflix.
+        "netflix_view": "View",
+        "netflix_preview": "Trailer",
+        "netflix_search": "Search",
+        "netflix_list_item": "My List title",
+        "netflix_rating": "Rating",
+        "netflix_preference": "Stated preference",
+        "netflix_payment": "Payment",
+        "netflix_billing_event": "Billing event",
+        "netflix_subscription": "Subscription",
+        "netflix_device": "Device",
+        "netflix_profile": "Profile",
         # Reddit.
         "announcement": "Announcement",
         "post_vote": "Post vote",

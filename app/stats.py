@@ -71,8 +71,12 @@ ALIEXPRESS_ORDER_TYPE = "aliexpress_order"
 # Money given back on one of those lines: a dispute's approved refund, or a
 # paid order closed before it was received.
 ALIEXPRESS_REFUND_TYPE = "aliexpress_refund"
+# A Netflix billed period (app/importers/netflix.py): a subscription charge,
+# its own type too -- no department, no address; the plan it paid for instead.
+NETFLIX_PAYMENT_TYPE = "netflix_payment"
 PURCHASE_LINE_ITEM_TYPES = [
     "order_item", "digital_order", "audible_order", SEAZON_ORDER_TYPE, ZALANDO_ORDER_TYPE, ALIEXPRESS_ORDER_TYPE,
+    NETFLIX_PAYMENT_TYPE,
 ]
 RETURN_ITEM_TYPES = ["return", "return_status", SEAZON_REFUND_TYPE, ZALANDO_RETURN_TYPE, ALIEXPRESS_REFUND_TYPE]
 PURCHASE_ITEM_TYPES = PURCHASE_LINE_ITEM_TYPES + RETURN_ITEM_TYPES
@@ -676,10 +680,16 @@ def build_library_arrivals(rows: List[LibraryRow], granularity: str) -> Dict:
 
 
 # ────────────────────────────────────────────────
-# Prime Video (Amazon): what was watched, on which device, and when
+# Video (Prime Video, Netflix): what was watched, on which device, by which
+# profile, and when
 # ────────────────────────────────────────────────
 
-VIDEO_ITEM_TYPES = ["prime_video_view"]
+VIDEO_ITEM_TYPES = ["prime_video_view", "netflix_view"]
+# The service a view type belongs to, as the charts name its series.
+VIDEO_SERIES_LABELS = {"prime_video_view": "Prime Video", "netflix_view": "Netflix"}
+# Netflix names the profile that watched (an account shared by a household);
+# Prime Video's export does not.
+VIDEO_PROFILE_FIELD = "Profil"
 # Watch time as the importer states it ("15 min", rounded to the nearest
 # minute, so a view under 30 seconds reads as "0 min").
 VIDEO_MINUTES_FIELD = "Durée vue"
@@ -691,7 +701,7 @@ def video_minutes(fields: Dict) -> float:
 
 
 def build_video_dashboard(rows: List[DashboardRow], granularity: str) -> Dict:
-    """rows: prime_video_view items. Watch time and view counts per bucket,
+    """rows: video view items. Watch time and view counts per bucket,
     plus totals that also count the views with no date (which can't be
     placed on the chart but are still views)."""
     bucket_set = set()
@@ -712,9 +722,11 @@ def build_video_dashboard(rows: List[DashboardRow], granularity: str) -> Dict:
         views_counts[bucket] = views_counts.get(bucket, 0) + 1
 
     buckets, axis = _axis(bucket_set, granularity)
+    # A platform holds one service's views; the series is named after it.
+    present = [t for t in VIDEO_ITEM_TYPES if any(row[2] == t for row in rows)] or VIDEO_ITEM_TYPES[:1]
     axis.update({
         "minutes_series": [{
-            "label": "Prime Video", "slot": 0, "keys": VIDEO_ITEM_TYPES,
+            "label": " + ".join(VIDEO_SERIES_LABELS[t] for t in present), "slot": 0, "keys": VIDEO_ITEM_TYPES,
             "data": [round(minutes_totals.get(b, 0.0), 1) for b in buckets],
         }],
         "views_series": [{
@@ -763,6 +775,24 @@ def build_video_devices(rows: List[DashboardRow]) -> List[Dict]:
     return ranked
 
 
+def build_video_profiles(rows: List[DashboardRow]) -> List[Dict]:
+    """Watch time per profile, busiest first: [{label, minutes, views}].
+    Empty for a service that names no profile (Prime Video)."""
+    totals: Dict[str, Dict] = {}
+    for _id, _ts, _item_type, _context, _content, fields_json in rows:
+        fields = _fields(fields_json)
+        profile = fields.get(VIDEO_PROFILE_FIELD)
+        if not profile:
+            continue
+        entry = totals.setdefault(profile, {"label": profile, "minutes": 0.0, "views": 0})
+        entry["minutes"] += video_minutes(fields)
+        entry["views"] += 1
+    ranked = sorted(totals.values(), key=lambda e: (-e["minutes"], e["label"]))
+    for entry in ranked:
+        entry["minutes"] = round(entry["minutes"], 1)
+    return ranked
+
+
 def video_days(rows: List[DashboardRow]) -> List[date]:
     """The days with at least one dated view, in order."""
     return sorted({ts.date() for _id, ts, *_rest in rows if ts is not None})
@@ -791,6 +821,7 @@ _PURCHASE_TYPES = {
     SEAZON_ORDER_TYPE: "Commandes de repas",
     ZALANDO_ORDER_TYPE: "Commandes",
     ALIEXPRESS_ORDER_TYPE: "Commandes",
+    NETFLIX_PAYMENT_TYPE: "Abonnements",
 }
 _RETURN_AMOUNT_FIELD = {
     "return": "Montant remboursé", "return_status": "Montant", SEAZON_REFUND_TYPE: "Montant remboursé",
@@ -816,6 +847,9 @@ _ZALANDO_CATEGORY_FIELD = "Boutique"
 # An AliExpress line names no product category at all; what does split its
 # spend honestly is the currency it was charged in (its amount's own code).
 _CURRENCY_CATEGORY_LABEL = "Devise"
+# A Netflix payment's category is the plan it paid for, as its importer names
+# it under this field.
+_NETFLIX_CATEGORY_FIELD = "Offre"
 
 # Dimensions purchases can be split by -- UI key -> the label the purchase
 # list and the charts show for it. "none" and "category" are handled
@@ -879,14 +913,19 @@ _PURCHASE_DIMENSIONS_BY_SOURCE = {
     # status and where it was shipped -- no billing address, payment method,
     # website or product condition.
     "aliexpress": ("category", "none", "shipping_address", "status"),
+    # A Netflix payment carries the plan it paid for (read as its category),
+    # how it was paid and its status -- nothing was shipped.
+    "netflix": ("category", "none", "payment_method", "status"),
 }
 _PURCHASE_CATEGORY_LABELS_BY_SOURCE = {
     "seazon": "Catégorie", "zalando": "Boutique", "aliexpress": _CURRENCY_CATEGORY_LABEL,
+    "netflix": _NETFLIX_CATEGORY_FIELD,
 }
 # The item type a platform's own order lines use, for the one link that has
 # to name it: a return's "what was ordered" column (templates/browse.html).
 _PURCHASE_LINE_TYPE_BY_SOURCE = {
     "seazon": SEAZON_ORDER_TYPE, "zalando": ZALANDO_ORDER_TYPE, "aliexpress": ALIEXPRESS_ORDER_TYPE,
+    "netflix": NETFLIX_PAYMENT_TYPE,
 }
 
 _NO_GROUPING_LABEL = "Total"
@@ -969,6 +1008,8 @@ def purchase_category(item_type: str, fields: Dict) -> str:
         return fields.get(_ZALANDO_CATEGORY_FIELD) or "Sans boutique"
     if item_type == ALIEXPRESS_ORDER_TYPE:
         return extract_currency(fields.get("Montant")) or "Sans devise"
+    if item_type == NETFLIX_PAYMENT_TYPE:
+        return fields.get(_NETFLIX_CATEGORY_FIELD) or "Sans offre"
     return _DIGITAL_CATEGORY_LABEL
 
 
