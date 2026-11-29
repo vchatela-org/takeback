@@ -226,7 +226,23 @@ def test_video_dashboard_names_the_service_and_ranks_profiles(items):
     assert [t["label"] for t in stats.build_video_titles(rows)] == ["Mission: Impossible: Film B", "Show A"]
 
 
-def test_anonymized_copy_keeps_its_shape_and_imports_the_same(export, tmp_path_factory):
+def test_anonymized_copy_keeps_its_shape_and_imports_the_same(export, tmp_path_factory, monkeypatch):
+    # Faker's fr_FR first-name pool contains "Alex", one of the fixture's real
+    # profile names: a random draw can put it in the anonymized copy and make
+    # the "real names are gone" check below fail at random. A deterministic
+    # pool (rather than a seed) keeps the test stable across faker upgrades.
+    from faker import Faker as FakerBase
+
+    class DeterministicFaker(FakerBase):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._profile_no = 0
+
+        def first_name(self):
+            self._profile_no += 1
+            return f"Profil{self._profile_no}"
+
+    monkeypatch.setattr(anonymize, "Faker", DeterministicFaker)
     tmp_path = tmp_path_factory.mktemp("netflix-anon")  # outside the export it reads
     dest = tmp_path / "anon.zip"
     assert anonymize.anonymize_export(export, dest, source_key="netflix") == []
