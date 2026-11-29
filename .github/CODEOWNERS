@@ -1,0 +1,7 @@
+# Every path is owned by the repository maintainer.
+#
+# With the "main: review by owner" ruleset, a pull request needs an approval
+# from this owner before it can merge. The owner is the ruleset's only bypass
+# actor (for pull requests only), so their own PRs are not held up by a review
+# they cannot give themselves.
+* @vchatela
