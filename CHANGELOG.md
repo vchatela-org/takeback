@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.0](https://github.com/vchatela-org/takeback/compare/v1.7.0...v1.8.0) (2026-11-29)
+
+
+### Features
+
+* import Netflix's data export ([#70](https://github.com/vchatela-org/takeback/issues/70)) ([004aa5e](https://github.com/vchatela-org/takeback/commit/004aa5e44cb7db0fae90285ecf3df9a6335392d2))
+
 ## [1.7.0](https://github.com/vchatela-org/takeback/compare/v1.6.3...v1.7.0) (2026-11-23)
 
 
