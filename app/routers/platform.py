@@ -716,8 +716,10 @@ def video(
     titles = stats.build_video_titles(rows, limit=None)
     devices = stats.build_video_devices(rows)
     profiles = stats.build_video_profiles(rows)
+    channels = stats.build_video_channels(rows, limit=None)
     days = stats.video_days(rows)
-    heatmap = stats.build_video_heatmap(rows)
+    # No watch time (YouTube): views per cell instead of minutes.
+    heatmap = stats.build_video_heatmap(rows) if dashboard["has_minutes"] else stats.build_music_heatmap(rows)
 
     ctx.update(_period_context(date_from, date_to, _years_of(all_rows)))
     ctx.update({
@@ -729,7 +731,10 @@ def video(
         "device_max": devices[0]["minutes"] if devices else 0,
         "profiles": profiles,
         "profile_max": profiles[0]["minutes"] if profiles else 0,
+        "channels": channels[:15],
+        "channel_count": len(channels),
         "video_types": stats.VIDEO_ITEM_TYPES,
+        "views_per_day": round(dashboard["total_views"] / len(days), 1) if days else None,
         "total_minutes_label": stats.format_duration_minutes(dashboard["total_minutes"]),
         "view_days": len(days),
         "per_day_label": stats.format_duration_minutes(dashboard["total_minutes"] / len(days)) if days else None,
@@ -739,6 +744,55 @@ def video(
         "weekday_names": stats.WEEKDAY_NAMES_FR,
     })
     return templates.TemplateResponse(request, "platform/video.html", ctx)
+
+
+# ────────────────────────────────────────────────
+# Musique (YouTube Music, from Google Takeout): what was played, by whom and
+# when, the library and the playlists
+# ────────────────────────────────────────────────
+
+@router.get("/music", response_class=HTMLResponse)
+def music(
+    source: str, request: Request,
+    granularity: str = "month", date_from: Optional[str] = None, date_to: Optional[str] = None,
+    include_1970: bool = False,
+    db: Session = Depends(get_db),
+):
+    ctx = _page(request, db, source, "music", include_1970)
+    if ctx is None:
+        return _to_overview(source)
+    granularity = _granularity(granularity)
+
+    all_rows = crud.get_dashboard_rows(db, source, stats.MUSIC_ITEM_TYPES, include_1970=include_1970)
+    rows = stats.in_period(all_rows, parse_date(date_from), parse_date(date_to, end_of_day=True))
+    dashboard = stats.build_music_dashboard(rows, granularity)
+    artists = stats.build_music_ranking(rows, "artist", limit=None)
+    songs = stats.build_music_ranking(rows, "song", limit=15)
+    days = stats.video_days(rows)
+    heatmap = stats.build_music_heatmap(rows)
+    collection = stats.build_music_collection(crud.get_dashboard_rows(
+        db, source, [stats.MUSIC_LIBRARY_TYPE, stats.MUSIC_PLAYLIST_TYPE], include_1970=include_1970))
+
+    ctx.update(_period_context(date_from, date_to, _years_of(all_rows)))
+    ctx.update({
+        "granularity": granularity,
+        "dashboard": dashboard,
+        "artists": artists[:15],
+        "songs": songs,
+        "collection": collection,
+        "music_types": stats.MUSIC_ITEM_TYPES,
+        "playlist_types": [stats.MUSIC_PLAYLIST_TYPE],
+        "library_types": [stats.MUSIC_LIBRARY_TYPE],
+        "total_minutes_label": stats.format_duration_minutes(dashboard["total_minutes"]),
+        "listen_days": len(days),
+        "per_day_label": stats.format_duration_minutes(dashboard["total_minutes"] / len(days)) if days else None,
+        "streak": stats.longest_streak(days),
+        "heatmap": heatmap,
+        "heatmap_max": max((max(row) for row in heatmap), default=0),
+        "weekday_names": stats.WEEKDAY_NAMES_FR,
+        "max_gap": int(stats.MUSIC_MAX_GAP_MIN),
+    })
+    return templates.TemplateResponse(request, "platform/music.html", ctx)
 
 
 # ────────────────────────────────────────────────

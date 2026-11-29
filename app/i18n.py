@@ -86,6 +86,7 @@ CATALOGS: Dict[str, Dict[str, str]] = {
         "view.reading": "Lecture & écoute",
         "view.usage": "Usages",
         "view.video": "Vidéo",
+        "view.music": "Musique",
 
         # Where to ask a platform for your export, shown on its page.
         "export.amazon": "Compte › Paramètres de confidentialité › Demander vos données",
@@ -125,6 +126,7 @@ CATALOGS: Dict[str, Dict[str, str]] = {
         "view.reading": "Reading & listening",
         "view.usage": "Usage",
         "view.video": "Video",
+        "view.music": "Music",
 
         "export.amazon": "Account › Privacy settings › Request your data",
         "export.facebook": "Accounts Center › Download your information (JSON format)",
@@ -147,6 +149,12 @@ TYPE_LABELS: Dict[str, Dict[str, str]] = {
         "app_used": "App opened",
         "search": "Search",
         "video_watched": "Video watched",
+        "music_played": "Song played",
+        "video_ad": "Ad watched",
+        "music_library_song": "Music library song",
+        "playlist_entry": "Added to a playlist",
+        "youtube_subscription": "Channel followed",
+        "youtube_comment": "YouTube comment",
         "directions": "Directions",
         "results_page": "Search results page",
         "place_viewed": "Place viewed",

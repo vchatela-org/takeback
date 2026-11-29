@@ -64,6 +64,9 @@ TRACKING = "Suivi par des tiers"
 OTHER = "Autres"
 NOTES = "Keep"
 PHOTOS = "Google Photos"
+# Songs played on YouTube Music (or a song's own "- Topic" video on YouTube),
+# taken out of Vidéos & TV: most of a YouTube history can be music.
+MUSIC = "Musique"
 
 # Service folder (lower-cased, see _service_name) -> the family its entries
 # belong to unless their sentence says otherwise. French names confirmed on
@@ -232,6 +235,52 @@ _SITE_AUTHOR_TYPES = {"page_visit", "chrome_visit", "image_view", "tracked_site"
 # ...and whose `author` is the channel, the first line under the title.
 _CHANNEL_AUTHOR_TYPES = {"video_watched", "video_liked", "video_disliked"}
 
+# ────────────────────────────────────────────────
+# YouTube Music
+# ────────────────────────────────────────────────
+
+MUSIC_PLAY_TYPE = "music_played"
+# The channel YouTube makes for an artist's songs ("Some Artist - Topic", in
+# every language); the artist is the name before it.
+_TOPIC_SUFFIX_RE = re.compile(r"\s+-\s+(?:topic|thema|tema|sujet)$", re.I)
+_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
+# The detail line of an ad's "watched" entry ("Des annonces Google" on a
+# real French export).
+_AD_DETAIL_RE = re.compile(r"annonces google|google ads", re.I)
+
+
+def is_music_play(header: Optional[str], link: Optional[str], channel: Optional[str]) -> bool:
+    """A "watched" entry that is a song: logged by YouTube Music (its header
+    on a real French export, a music.youtube.com link), or a song's "- Topic"
+    video played from the YouTube app."""
+    if _clean_text(header).lower() == "youtube music":
+        return True
+    if link and urlparse(link).netloc.lower() == "music.youtube.com":
+        return True
+    return bool(channel and _TOPIC_SUFFIX_RE.search(channel))
+
+
+def artist_of(channel: Optional[str]) -> Optional[str]:
+    """"Some Artist - Topic" -> "Some Artist"; any other channel as is."""
+    if not channel:
+        return None
+    return _TOPIC_SUFFIX_RE.sub("", channel).strip() or channel
+
+
+def video_id_of(link: Optional[str]) -> Optional[str]:
+    """The id of a youtube.com / music.youtube.com / youtu.be video link."""
+    if not link:
+        return None
+    parsed = urlparse(link)
+    host = parsed.netloc.lower()
+    if host.endswith("youtu.be"):
+        vid = parsed.path.strip("/")
+    elif "youtube.com" in host:
+        vid = (parse_qs(parsed.query).get("v") or [""])[0]
+    else:
+        return None
+    return vid if _VIDEO_ID_RE.match(vid or "") else None
+
 
 def _normalized_path_str(path: Path) -> str:
     """Google renders every brand-name folder with a non-breaking space
@@ -305,6 +354,12 @@ class GoogleTakeoutImporter(BaseImporter):
         "channel_subscribed": "Abonnement à une chaîne",
         "video_page": "Page YouTube consultée",
         "youtube_like": "Vidéo likée (playlist)",
+        "video_ad": "Publicité vue",
+        "music_played": "Titre écouté",
+        "music_library_song": "Titre de la bibliothèque musicale",
+        "playlist_entry": "Ajout à une playlist",
+        "youtube_subscription": "Chaîne suivie",
+        "youtube_comment": "Commentaire YouTube",
         "directions": "Itinéraire",
         "place_viewed": "Lieu consulté",
         "place_discovered": "Lieu découvert",
@@ -334,11 +389,22 @@ class GoogleTakeoutImporter(BaseImporter):
         return False
 
     def parse(self, root: Path) -> Iterator[NormalizedItem]:
+        # Filled as the export is read: the music library first (a play
+        # takes its song's album and artists), then the titles of the videos
+        # played (a playlist file lists only their ids).
+        self._yt_songs: Dict[str, Dict[str, Any]] = _youtube_music_library(root)
+        self._yt_titles: Dict[str, Tuple[str, Optional[str], bool]] = {}
+        self._yt_seen = False
         yield from self._parse_my_activity(root)
+        # YouTube's own folder repeats its "My Activity" history: read only
+        # when that one wasn't exported.
+        if not self._yt_seen:
+            yield from self._parse_youtube_history(root)
         yield from self._parse_semantic_location_history(root)
         yield from self._parse_chrome_history(root)
         yield from self._parse_keep(root)
         yield from self._parse_youtube_likes(root)
+        yield from self._parse_youtube_folder(root)
         yield from self._parse_play_store_installs(root)
         yield from self._parse_photos(root)
 
@@ -434,6 +500,11 @@ class GoogleTakeoutImporter(BaseImporter):
             # The SDK's own name for the app, fuller than the sentence's.
             entity = app_name(_clean_text(header))
 
+        if item_type == "video_watched" and any(_AD_DETAIL_RE.search(_clean_text(d)) for d in (details or [])):
+            # An ad played before or during a video, logged as "watched".
+            item_type = "video_ad"
+        elif item_type == "video_watched" and is_music_play(header, link, author):
+            category, item_type = MUSIC, MUSIC_PLAY_TYPE
         fields: Dict[str, Any] = {"Service": service}
         header = _clean_text(header)
         if header and header not in (service, entity):
@@ -444,6 +515,23 @@ class GoogleTakeoutImporter(BaseImporter):
             fields["Site"] = author
         if author and item_type in _CHANNEL_AUTHOR_TYPES:
             fields["Chaîne"] = author
+        elif item_type == MUSIC_PLAY_TYPE:
+            if author:
+                fields["Chaîne"] = author
+            vid = video_id_of(link)
+            song = getattr(self, "_yt_songs", {}).get(vid) if vid else None
+            # The music library knows a song's album and all its artists;
+            # a play only its channel.
+            if song and song.get("artist"):
+                author = song["artist"]
+                if song.get("album"):
+                    fields["Album"] = song["album"]
+            else:
+                author = artist_of(author)
+            if author:
+                fields["Artiste"] = author
+            if entity:
+                fields["Titre"] = entity
         elif subtitles:
             fields["Précisions"] = " · ".join(subtitles)
         if locations:
@@ -453,6 +541,12 @@ class GoogleTakeoutImporter(BaseImporter):
         if details:
             fields["Détail"] = "; ".join(_clean_text(d) for d in details)
 
+        if category in (VIDEO, MUSIC) and service.lower().startswith("youtube"):
+            self._yt_seen = True
+            vid = video_id_of(link)
+            if vid and entity and item_type in (MUSIC_PLAY_TYPE, "video_watched", "video_liked"):
+                titles = self.__dict__.setdefault("_yt_titles", {})
+                titles.setdefault(vid, (entity, author, item_type == MUSIC_PLAY_TYPE))
         return NormalizedItem(
             item_type=item_type,
             category=category,
@@ -496,7 +590,9 @@ class GoogleTakeoutImporter(BaseImporter):
         except ImportError:
             return "html.parser"
 
-    def _parse_my_activity_html(self, root: Path) -> Iterator[NormalizedItem]:
+    def _parse_my_activity_html(self, root: Path,
+                                files: Optional[List[Tuple[Path, str]]] = None) -> Iterator[NormalizedItem]:
+        """Every "My Activity" HTML file, or the (path, service) given."""
         try:
             from bs4 import BeautifulSoup
         except ImportError:
@@ -528,49 +624,53 @@ class GoogleTakeoutImporter(BaseImporter):
         # than 2-5 examples, and needs no further back-and-forth to get.
         reason_counts: dict = {}
 
-        for filename in ("My Activity.html", "MyActivity.html", "MonActivité.html"):
-            for path in iter_files(root, filename):
-                if path in seen:
-                    continue
-                seen.add(path)
-                files_found += 1
-                service = path.parent.name
-                # A real "My Activity" export can hold years of search/
-                # YouTube/Discover history -- easily tens of thousands of
-                # entries in one file. The final summary log below only
-                # fires once every file is fully done, which on a file that
-                # size can look identical to "hung" for several minutes;
-                # this logs BEFORE the slow part starts so progress is
-                # visible immediately rather than only at the very end.
-                logger.info("Google Takeout: parsing %s (%s)...", path, service)
+        if files is None:
+            files = [
+                (path, path.parent.name)
+                for filename in ("My Activity.html", "MyActivity.html", "MonActivité.html")
+                for path in iter_files(root, filename)
+            ]
+        for path, service in files:
+            if path in seen:
+                continue
+            seen.add(path)
+            files_found += 1
+            # A real "My Activity" export can hold years of search/
+            # YouTube/Discover history -- easily tens of thousands of
+            # entries in one file. The final summary log below only
+            # fires once every file is fully done, which on a file that
+            # size can look identical to "hung" for several minutes;
+            # this logs BEFORE the slow part starts so progress is
+            # visible immediately rather than only at the very end.
+            logger.info("Google Takeout: parsing %s (%s)...", path, service)
+            try:
+                soup = BeautifulSoup(path.read_text(encoding="utf-8", errors="replace"), parser_backend)
+            except Exception as exc:
+                logger.warning("Google Takeout: could not parse HTML file %s: %r", path, exc)
+                continue
+            divs = soup.find_all("div", class_=lambda c: c and "outer-cell" in c.split())
+            logger.info("Google Takeout: %s -- %d entries to process", path, len(divs))
+            divs_found += len(divs)
+            for i, div in enumerate(divs, start=1):
                 try:
-                    soup = BeautifulSoup(path.read_text(encoding="utf-8", errors="replace"), parser_backend)
+                    item, reason = self._parse_activity_div(div, service)
                 except Exception as exc:
-                    logger.warning("Google Takeout: could not parse HTML file %s: %r", path, exc)
+                    items_failed += 1
+                    reason_counts[f"exception:{type(exc).__name__}"] = (
+                        reason_counts.get(f"exception:{type(exc).__name__}", 0) + 1
+                    )
+                    if len(first_failures) < 5:
+                        first_failures.append(repr(exc))
                     continue
-                divs = soup.find_all("div", class_=lambda c: c and "outer-cell" in c.split())
-                logger.info("Google Takeout: %s -- %d entries to process", path, len(divs))
-                divs_found += len(divs)
-                for i, div in enumerate(divs, start=1):
-                    try:
-                        item, reason = self._parse_activity_div(div, service)
-                    except Exception as exc:
-                        items_failed += 1
-                        reason_counts[f"exception:{type(exc).__name__}"] = (
-                            reason_counts.get(f"exception:{type(exc).__name__}", 0) + 1
-                        )
-                        if len(first_failures) < 5:
-                            first_failures.append(repr(exc))
-                        continue
-                    if reason:
-                        reason_counts[reason] = reason_counts.get(reason, 0) + 1
-                    if item is not None:
-                        items_yielded += 1
-                        yield item
-                    else:
-                        items_failed += 1
-                    if i % 2000 == 0:
-                        logger.info("Google Takeout: %s -- %d/%d entries processed", path, i, len(divs))
+                if reason:
+                    reason_counts[reason] = reason_counts.get(reason, 0) + 1
+                if item is not None:
+                    items_yielded += 1
+                    yield item
+                else:
+                    items_failed += 1
+                if i % 2000 == 0:
+                    logger.info("Google Takeout: %s -- %d/%d entries processed", path, i, len(divs))
 
         if files_found:
             logger.info(
@@ -1098,6 +1198,139 @@ class GoogleTakeoutImporter(BaseImporter):
             raw=data,
         )
 
+    # -- YouTube's own folder ("YouTube et YouTube Music") -----------------
+    # historique/watch-history.(html|json): the same entries as "My
+    # Activity/YouTube" (5,415 vs 5,426 on the export this was checked
+    # against), in the same shapes. abonnements/, playlists/, commentaires/
+    # and "music (library and uploads)": CSVs with localized names and
+    # headers (French confirmed on a real export, English from Takeout's).
+
+    def _parse_youtube_history(self, root: Path) -> Iterator[NormalizedItem]:
+        html_files = []
+        for path in iter_files(root, "watch-history.*"):
+            if not _in_youtube_folder(path):
+                continue
+            if path.suffix.lower() == ".html":
+                html_files.append((path, "YouTube"))
+            elif path.suffix.lower() == ".json":
+                try:
+                    data = load_json(path)
+                except Exception:
+                    continue
+                for entry in data if isinstance(data, list) else []:
+                    if not isinstance(entry, dict):
+                        continue
+                    try:
+                        yield self._normalize_activity(
+                            header=entry.get("header"), title=entry.get("title"), title_url=entry.get("titleUrl"),
+                            timestamp=_parse_any_timestamp(entry.get("time")),
+                            products=[str(p) for p in (entry.get("products") or [])], locations=[],
+                            service="YouTube", raw=entry,
+                            subtitles=[s.get("name") for s in (entry.get("subtitles") or [])
+                                       if isinstance(s, dict) and s.get("name")],
+                            details=[d.get("name") for d in (entry.get("details") or [])
+                                     if isinstance(d, dict) and d.get("name")],
+                        )
+                    except Exception:
+                        continue
+        if html_files:
+            yield from self._parse_my_activity_html(root, files=html_files)
+
+    def _parse_youtube_folder(self, root: Path) -> Iterator[NormalizedItem]:
+        for path in sorted(root.rglob("*.csv")):
+            if not _in_youtube_folder(path):
+                continue
+            folder = _service_name(path.parent.name).lower()
+            name = _service_name(path.stem).lower()
+            try:
+                rows = _csv_rows(path)
+                if folder in ("abonnements", "subscriptions"):
+                    parse_row = self._youtube_subscription
+                elif folder in ("commentaires", "comments"):
+                    parse_row = self._youtube_comment
+                elif folder.startswith("music") and "song" in name:
+                    parse_row = self._youtube_library_song
+                elif folder == "playlists" and name != "playlists":
+                    playlist = _playlist_name(path.stem)
+                    parse_row = lambda row, playlist=playlist: self._youtube_playlist_entry(row, playlist)  # noqa: E731
+                else:
+                    continue  # the channel's settings, the playlists' own list
+                for row in rows:
+                    try:
+                        item = parse_row(row)
+                    except Exception:
+                        continue
+                    if item is not None:
+                        yield item
+            except Exception as exc:
+                logger.warning("Google Takeout: could not read %s: %r", path, exc)
+
+    def _youtube_subscription(self, row: Dict[str, str]) -> Optional[NormalizedItem]:
+        title = _col(row, "Titres des chaînes", "Channel Title")
+        if not title:
+            return None
+        link = _col(row, "URL des chaînes", "Channel Url")
+        return NormalizedItem(
+            item_type="youtube_subscription", category=VIDEO, timestamp=None, title=title, content=None,
+            author=None, context="YouTube", fields={"Lien": link} if link else None, media=[], raw=row,
+        )
+
+    def _youtube_comment(self, row: Dict[str, str]) -> Optional[NormalizedItem]:
+        text = _comment_text(_col(row, "Texte du commentaire", "Comment Text"))
+        if not text:
+            return None
+        vid = _col(row, "ID vidéo", "Video ID")
+        known = self._yt_titles.get(vid) if vid else None
+        fields = {"Lien": f"https://www.youtube.com/watch?v={vid}"} if vid else {}
+        if known:
+            fields["Vidéo"] = known[0]
+        return NormalizedItem(
+            item_type="youtube_comment", category=VIDEO,
+            timestamp=_parse_any_timestamp(_col(row, "Code temporel de création du commentaire",
+                                                "Comment Create Timestamp")),
+            title=known[0] if known else None, content=text, author=None, context="YouTube",
+            fields=fields or None, media=[], raw={k: v for k, v in row.items() if "channel" not in k.lower()
+                                                  and "chaîne" not in k.lower()},
+        )
+
+    def _youtube_library_song(self, row: Dict[str, str]) -> Optional[NormalizedItem]:
+        vid = _col(row, "ID vidéo", "Video ID")
+        song = self._yt_songs.get(vid) if vid else _library_song(row)
+        if not song or not song.get("title"):
+            return None
+        fields = {"Artiste": song["artist"]} if song.get("artist") else {}
+        if song.get("artists") and song["artists"] != song.get("artist"):
+            fields["Artistes"] = song["artists"]
+        if song.get("album"):
+            fields["Album"] = song["album"]
+        if vid:
+            fields["Lien"] = f"https://music.youtube.com/watch?v={vid}"
+        return NormalizedItem(
+            item_type="music_library_song", category=MUSIC, timestamp=None, title=song["title"], content=None,
+            author=song.get("artist"), context="YouTube Music", fields=fields or None, media=[], raw=row,
+        )
+
+    def _youtube_playlist_entry(self, row: Dict[str, str], playlist: str) -> Optional[NormalizedItem]:
+        vid = _col(row, "ID vidéo", "Video ID")
+        if not vid:
+            return None
+        song = self._yt_songs.get(vid)
+        known = self._yt_titles.get(vid)
+        title = (song or {}).get("title") or (known[0] if known else None)
+        artist = (song or {}).get("artist") or (known[1] if known else None)
+        music = bool(song) or bool(known and known[2])
+        fields = {"Playlist": playlist,
+                  "Lien": f"https://{'music' if music else 'www'}.youtube.com/watch?v={vid}"}
+        if artist:
+            fields["Artiste" if music else "Chaîne"] = artist
+        return NormalizedItem(
+            item_type="playlist_entry", category=MUSIC if music else VIDEO,
+            timestamp=_parse_any_timestamp(_col(row, "Code temporel de création de la vidéo de la playlist",
+                                                "Playlist Video Creation Timestamp")),
+            # A video never played from this account has only its id here.
+            title=title or vid, content=None, author=artist, context=playlist, fields=fields, media=[], raw=row,
+        )
+
     # -- YouTube liked videos ---------------------------------------------
     # "YouTube and YouTube Music/playlists/likes.json" -> [{"snippet": {
     # "title":, "description":, "publishedAt":}, "contentDetails": {
@@ -1218,3 +1451,81 @@ class GoogleTakeoutImporter(BaseImporter):
             media=media,
             raw=data,
         )
+
+
+# ────────────────────────────────────────────────
+# YouTube's own folder: helpers
+# ────────────────────────────────────────────────
+
+def _in_youtube_folder(path: Path) -> bool:
+    """Under "YouTube et YouTube Music" / "YouTube and YouTube Music"."""
+    return any(_service_name(part).lower().startswith("youtube") for part in path.parts[:-1])
+
+
+def _csv_rows(path: Path) -> List[Dict[str, str]]:
+    import csv
+    with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as handle:
+        return [row for row in csv.DictReader(handle) if any((v or "").strip() for v in row.values())]
+
+
+def _col(row: Dict[str, str], *names: str) -> Optional[str]:
+    """A column by its French or English header, stripped; None if empty."""
+    for name in names:
+        value = (row.get(name) or "").strip()
+        if value:
+            return value
+    return None
+
+
+_PLAYLIST_FILE_RE = re.compile(r"^(?:vidéos de\s+(?P<fr>.+)|(?P<en>.+?)-videos)$", re.I)
+
+
+def _playlist_name(stem: str) -> str:
+    """"Vidéos de Favorite Tracks" / "Favorite Tracks-videos" -> "Favorite Tracks"."""
+    stem = _service_name(stem)
+    match = _PLAYLIST_FILE_RE.match(stem)
+    return ((match.group("fr") or match.group("en")) if match else stem).strip()
+
+
+def _comment_text(value: Optional[str]) -> Optional[str]:
+    """A comment's text, written as JSON segments ({"text": "..."} or
+    several of them, comma-separated) on a real export."""
+    if not value:
+        return None
+    try:
+        import json
+        data = json.loads(f"[{value}]")
+        text = "".join(seg.get("text", "") for seg in data if isinstance(seg, dict))
+        return _clean_text(text) or None
+    except ValueError:
+        return _clean_text(value) or None
+
+
+def _library_song(row: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    title = _col(row, "Song Title", "Titre du titre")
+    if not title:
+        return None
+    artists = [a for a in (_col(row, f"Artist Name {i}") for i in range(1, 6)) if a]
+    return {
+        "title": title, "album": _col(row, "Album Title"),
+        "artist": artists[0] if artists else None, "artists": ", ".join(artists) or None,
+    }
+
+
+def _youtube_music_library(root: Path) -> Dict[str, Dict[str, Any]]:
+    """Video id -> {title, album, artist, artists} of the music library."""
+    songs: Dict[str, Dict[str, Any]] = {}
+    for path in sorted(root.rglob("*.csv")):
+        if not _in_youtube_folder(path) or not _service_name(path.parent.name).lower().startswith("music"):
+            continue
+        if "song" not in path.stem.lower():
+            continue
+        try:
+            for row in _csv_rows(path):
+                vid = _col(row, "ID vidéo", "Video ID")
+                song = _library_song(row)
+                if vid and song:
+                    songs[vid] = song
+        except Exception as exc:
+            logger.warning("Google Takeout: could not read %s: %r", path, exc)
+    return songs

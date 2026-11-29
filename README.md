@@ -254,7 +254,12 @@ everything else (sleep, sport, health...). With `TAKEBACK_INFLUXDB_URL`, a push
 | `DigitalStats` | `item` | any dated item, all platforms | `source` (= platform), `category`, `item_type` | `count` (i) |
 | `MediaStats` | `reading_session` | Kindle and Audible sessions | `source` (`kindle`/`audible`), `kind` (`ebook`/`audiobook`), `device` | `minutes` (f), `sessions` (i), `pages` (i, Kindle), `title` (s) |
 | `MediaStats` | `book_finished` | finished Kindle books | `source`, `kind` | `count` (i), `title` (s) |
+| `MediaStats` | `music_play` | songs played on YouTube Music (Google Takeout) | `source` (`youtube_music`), `kind` (`music`) | `plays` (i), `title` (s), `artist` (s) |
 | `ShoppingStats` | `purchase` | purchase lines (Amazon, Seazon, Zalando and AliExpress orders, digital, Audible, Netflix billed periods) | `source`, `kind` (`retail`/`digital`/`audible`/`meal`/`fashion`/`marketplace`/`subscription`), `department`, `currency` | `amount` (f), `lines` (i), `orders` (i) |
+
+A song played carries no duration: Google's export dates each play and stops
+there. The Musique tab estimates one (a play lasts until the next one, within
+8 minutes, else 3 min 30); InfluxDB gets the plays only.
 
 On **every** point: the tags `platform` (the Takeback platform), `via=takeback`,
 `user` (if configured) and `time_precision` (`second`, or `day` for an item

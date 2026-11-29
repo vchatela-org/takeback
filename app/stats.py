@@ -684,9 +684,12 @@ def build_library_arrivals(rows: List[LibraryRow], granularity: str) -> Dict:
 # profile, and when
 # ────────────────────────────────────────────────
 
-VIDEO_ITEM_TYPES = ["prime_video_view", "netflix_view"]
+VIDEO_ITEM_TYPES = ["prime_video_view", "netflix_view", "video_watched"]
 # The service a view type belongs to, as the charts name its series.
-VIDEO_SERIES_LABELS = {"prime_video_view": "Prime Video", "netflix_view": "Netflix"}
+VIDEO_SERIES_LABELS = {"prime_video_view": "Prime Video", "netflix_view": "Netflix", "video_watched": "YouTube"}
+# The channel a YouTube video belongs to (Google Takeout); YouTube's views
+# have no duration, so its Vidéo tab counts views instead of time.
+VIDEO_CHANNEL_FIELD = "Chaîne"
 # Netflix names the profile that watched (an account shared by a household);
 # Prime Video's export does not.
 VIDEO_PROFILE_FIELD = "Profil"
@@ -735,8 +738,26 @@ def build_video_dashboard(rows: List[DashboardRow], granularity: str) -> Dict:
         }],
         "total_views": total_views,
         "total_minutes": total_minutes,
+        # False when the service records no watch time (YouTube): the tab
+        # then ranks and charts views.
+        "has_minutes": total_minutes > 0,
     })
     return axis
+
+
+def build_video_channels(rows: List[DashboardRow], limit: Optional[int] = 15) -> List[Dict]:
+    """Most watched channels by views: [{label, views, last}] -- YouTube
+    only, the other services name none."""
+    totals: Dict[str, Dict] = {}
+    for _id, ts, _item_type, _context, _content, fields_json in rows:
+        channel = _fields(fields_json).get(VIDEO_CHANNEL_FIELD)
+        if not channel:
+            continue
+        entry = totals.setdefault(channel.casefold(), {"label": channel, "views": 0, "last": None})
+        entry["views"] += 1
+        entry["last"] = _latest(entry["last"], ts)
+    ranked = sorted(totals.values(), key=lambda e: (-e["views"], e["label"].casefold()))
+    return ranked[:limit] if limit else ranked
 
 
 def build_video_titles(rows: List[DashboardRow], limit: Optional[int] = 15) -> List[Dict]:
@@ -744,14 +765,17 @@ def build_video_titles(rows: List[DashboardRow], limit: Optional[int] = 15) -> L
     by the title itself (the item's content): the panel can't drill into
     them, since the importer leaves the title's own column empty."""
     totals: Dict[str, Dict] = {}
-    for _id, ts, _item_type, _context, title, fields_json in rows:
+    for _id, ts, item_type, _context, title, fields_json in rows:
+        if item_type == "video_watched":
+            # Google's content is the sentence: "Vous avez regardé <title>".
+            title = watched_title(title)
         if not title:
             continue
         entry = totals.setdefault(title, {"label": title, "minutes": 0.0, "views": 0, "last": None})
         entry["minutes"] += video_minutes(_fields(fields_json))
         entry["views"] += 1
         entry["last"] = _latest(entry["last"], ts)
-    ranked = sorted(totals.values(), key=lambda e: (-e["minutes"], e["label"]))[:limit]
+    ranked = sorted(totals.values(), key=lambda e: (-e["minutes"], -e["views"], e["label"]))[:limit]
     for entry in ranked:
         entry["minutes"] = round(entry["minutes"], 1)
     return ranked
@@ -807,6 +831,155 @@ def build_video_heatmap(rows: List[DashboardRow]) -> List[List[int]]:
             continue
         grid[ts.weekday()][ts.hour] += video_minutes(_fields(fields_json))
     return [[round(minutes) for minutes in day] for day in grid]
+
+
+# ────────────────────────────────────────────────
+# Music (YouTube Music, from Google Takeout): what was played, by whom, and
+# when. The export dates each play but never says how long it lasted.
+# ────────────────────────────────────────────────
+
+MUSIC_PLAY_TYPE = "music_played"
+MUSIC_LIBRARY_TYPE = "music_library_song"
+MUSIC_PLAYLIST_TYPE = "playlist_entry"
+MUSIC_ITEM_TYPES = [MUSIC_PLAY_TYPE]
+# What makes the Musique tab: plays, or a music library without them.
+MUSIC_VIEW_TYPES = [MUSIC_PLAY_TYPE, MUSIC_LIBRARY_TYPE]
+MUSIC_ARTIST_FIELD = "Artiste"
+MUSIC_ALBUM_FIELD = "Album"
+MUSIC_PLAYLIST_FIELD = "Playlist"
+# Listening time, estimated: a play lasts until the next one, as long as
+# that comes within MUSIC_MAX_GAP_MIN; otherwise (the last play of a
+# session) MUSIC_TYPICAL_TRACK_MIN, about a song's length.
+MUSIC_MAX_GAP_MIN = 8.0
+MUSIC_TYPICAL_TRACK_MIN = 3.5
+
+
+def music_minutes(rows: Sequence[DashboardRow]) -> Dict[int, float]:
+    """Estimated minutes of each dated play (by item id), from the gap to
+    the next play -- see MUSIC_MAX_GAP_MIN. Undated plays get none."""
+    dated = sorted((ts, id_) for id_, ts, *_rest in rows if ts is not None and has_time_of_day(ts))
+    minutes: Dict[int, float] = {}
+    for (ts, id_), nxt in zip(dated, dated[1:] + [None]):
+        gap = (nxt[0] - ts).total_seconds() / 60 if nxt else None
+        minutes[id_] = gap if gap is not None and gap <= MUSIC_MAX_GAP_MIN else MUSIC_TYPICAL_TRACK_MIN
+    return minutes
+
+
+_WATCHED_RE = re.compile(r"^(?:vous avez regardé|a regardé|watched)\s+(.+)$", re.I)
+
+
+def watched_title(content: Optional[str]) -> Optional[str]:
+    """"Vous avez regardé X" (a Google "watched" entry's content) -> "X"."""
+    if not content:
+        return None
+    match = _WATCHED_RE.match(content.strip())
+    return (match.group(1) if match else content).strip() or None
+
+
+def _music_song(content: Optional[str], fields: Dict) -> Optional[str]:
+    """A play's title: its own field, else its sentence's."""
+    return fields.get("Titre") or watched_title(content)
+
+
+def build_music_dashboard(rows: List[DashboardRow], granularity: str) -> Dict:
+    """Plays and estimated minutes per bucket, plus totals (undated plays
+    counted in the totals, as on the Vidéo tab)."""
+    estimated = music_minutes(rows)
+    bucket_set = set()
+    plays: Dict[datetime, int] = {}
+    minutes: Dict[datetime, float] = {}
+    artists = set()
+    for id_, ts, _item_type, _context, _content, fields_json in rows:
+        artist = _fields(fields_json).get(MUSIC_ARTIST_FIELD)
+        if artist:
+            artists.add(artist.casefold())
+        if ts is None:
+            continue
+        bucket = _bucket_key(ts, granularity)
+        bucket_set.add(bucket)
+        plays[bucket] = plays.get(bucket, 0) + 1
+        minutes[bucket] = minutes.get(bucket, 0.0) + estimated.get(id_, 0.0)
+    buckets, axis = _axis(bucket_set, granularity)
+    axis.update({
+        "plays_series": [{"label": "Écoutes", "slot": 0, "keys": MUSIC_ITEM_TYPES,
+                          "data": [plays.get(b, 0) for b in buckets]}],
+        "minutes_series": [{"label": "Temps d'écoute estimé", "slot": 0, "keys": MUSIC_ITEM_TYPES,
+                            "data": [round(minutes.get(b, 0.0), 1) for b in buckets]}],
+        "total_plays": len(rows),
+        "total_minutes": sum(estimated.values()),
+        "artist_count": len(artists),
+    })
+    return axis
+
+
+def build_music_ranking(rows: List[DashboardRow], by: str, limit: Optional[int] = 15) -> List[Dict]:
+    """Most played artists (by="artist") or songs (by="song"), by plays:
+    [{label, artist, plays, minutes, last}]. A song is told apart by its
+    artist too (two artists' "Intro" are two songs)."""
+    estimated = music_minutes(rows)
+    totals: Dict[Tuple[str, str], Dict] = {}
+    for id_, ts, _item_type, _context, content, fields_json in rows:
+        fields = _fields(fields_json)
+        artist = fields.get(MUSIC_ARTIST_FIELD)
+        if by == "artist":
+            if not artist:
+                continue
+            key, label = (artist.casefold(), ""), artist
+        else:
+            song = _music_song(content, fields)
+            if not song:
+                continue
+            key, label = (song.casefold(), (artist or "").casefold()), song
+        entry = totals.setdefault(key, {"label": label, "artist": artist, "plays": 0, "minutes": 0.0,
+                                        "last": None})
+        entry["plays"] += 1
+        entry["minutes"] += estimated.get(id_, 0.0)
+        entry["last"] = _latest(entry["last"], ts)
+    ranked = sorted(totals.values(), key=lambda e: (-e["plays"], e["label"].casefold()))
+    ranked = ranked[:limit] if limit else ranked
+    for entry in ranked:
+        entry["minutes"] = round(entry["minutes"], 1)
+    return ranked
+
+
+def build_music_heatmap(rows: List[DashboardRow]) -> List[List[int]]:
+    """7 x 24 grid of plays by weekday and hour."""
+    grid = [[0] * 24 for _ in range(7)]
+    for _id, ts, *_rest in rows:
+        if ts is None or not has_time_of_day(ts):
+            continue
+        grid[ts.weekday()][ts.hour] += 1
+    return grid
+
+
+def build_music_collection(rows: List[DashboardRow]) -> Dict:
+    """The library and the playlists: {library: n, albums: [{label, songs}],
+    playlists: [{label, entries, music, last}]} -- rows: music_library_song
+    and playlist_entry items (a playlist's context is its name)."""
+    albums: Dict[str, Dict] = {}
+    playlists: Dict[str, Dict] = {}
+    library = 0
+    for _id, ts, item_type, context, _content, fields_json in rows:
+        fields = _fields(fields_json)
+        if item_type == MUSIC_LIBRARY_TYPE:
+            library += 1
+            album = fields.get(MUSIC_ALBUM_FIELD)
+            if album:
+                entry = albums.setdefault(album, {"label": album, "artist": fields.get(MUSIC_ARTIST_FIELD),
+                                                  "songs": 0})
+                entry["songs"] += 1
+        elif item_type == MUSIC_PLAYLIST_TYPE:
+            name = context or fields.get(MUSIC_PLAYLIST_FIELD)
+            if not name:
+                continue
+            entry = playlists.setdefault(name, {"label": name, "entries": 0, "last": None})
+            entry["entries"] += 1
+            entry["last"] = _latest(entry["last"], ts)
+    return {
+        "library": library,
+        "albums": sorted(albums.values(), key=lambda e: (-e["songs"], e["label"].casefold()))[:10],
+        "playlists": sorted(playlists.values(), key=lambda e: (-e["entries"], e["label"].casefold())),
+    }
 
 
 # ────────────────────────────────────────────────

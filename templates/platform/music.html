@@ -1,0 +1,209 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Musique — {{ platform.label }}{% endblock %}
+
+{% set d = dashboard %}
+{% set panel = '/p/' ~ platform.key ~ '/panel' %}
+
+{% block content %}
+{% include "platform/_header.html" %}
+
+{% call m.filter_bar(request, date_from, date_to, years, granularity, undated) %}{% endcall %}
+
+{% if d.total_plays == 0 and not collection.library and not collection.playlists %}
+<div class="card">
+  <div class="card-body empty-state">
+    <i class="bi bi-music-note-beamed"></i>
+    <p class="mt-2 mb-0">Aucune écoute sur cette période.</p>
+  </div>
+</div>
+{% else %}
+
+{% if d.total_plays %}
+<div class="row row-cols-1 row-cols-sm-2 row-cols-xl-4 g-3 mb-4">
+  <div class="col">{{ m.kpi("Écoutes", d.total_plays | num, icon="bi-music-note-beamed",
+                            sub="≈ " ~ total_minutes_label ~ " d'écoute",
+                            tooltip="L'export date chaque écoute sans dire combien de temps elle a duré : une écoute est comptée jusqu'à la suivante si elle vient dans les " ~ max_gap ~ " minutes, sinon pour la durée d'un titre moyen (3 min 30).") }}</div>
+  <div class="col">{{ m.kpi("Artistes", d.artist_count | num, icon="bi-person-video2",
+                            sub="différents sur la période") }}</div>
+  <div class="col">{{ m.kpi("Jours d'écoute", listen_days | num, icon="bi-calendar-check",
+                            sub=("≈ " ~ per_day_label ~ " par jour d'écoute") if per_day_label else None) }}</div>
+  <div class="col">{{ m.kpi("Plus longue série", ((streak.days | num) ~ " jour" ~ ("s" if streak.days > 1 else "")) if streak else "—",
+                            icon="bi-fire",
+                            sub=("du " ~ (streak.start | date_fr) ~ " au " ~ (streak.end | date_fr)) if streak and streak.days > 1 else None,
+                            tooltip="Jours consécutifs avec au moins une écoute.") }}</div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-xl-7">
+    {{ m.chart_card("playsChart", "Écoutes", hint="Cliquez sur une barre pour voir les écoutes.", height=320, values_toggle=True) }}
+  </div>
+  <div class="col-xl-5">
+    <div class="card chart-card h-100">
+      <div class="card-body">
+        <div class="chart-head">
+          <div>
+            <h2 class="chart-title">Artistes les plus écoutés</h2>
+            <p class="chart-hint">Par écoutes, sur la période. Cliquez pour voir les écoutes.</p>
+          </div>
+        </div>
+        <ol class="rank-list">
+          {% set top_max = artists[0].plays if artists else 0 %}
+          {% for a in artists %}
+          <li>
+            <a class="rank-row" href="#"
+               data-drill-url="{{ url_with(request, panel, item_type=music_types, author=a.label, granularity=None) }}"
+               data-drill-title="{{ a.label }}" data-drill-subtitle="{{ a.plays | num }} écoute(s)">
+              <span class="rank-label" title="{{ a.label }}">{{ a.label }}</span>
+              <span class="num fw-semibold">{{ a.plays | num }}</span>
+              <span class="small text-muted">≈ {{ (a.minutes // 60) | int }} h {{ '%02d' | format((a.minutes % 60) | int) }}</span>
+              <span></span>
+              <span class="rank-bar"><span style="width: {{ (a.plays / top_max * 100) if top_max else 0 }}%"></span></span>
+            </a>
+          </li>
+          {% endfor %}
+        </ol>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-xl-6">
+    <div class="card chart-card h-100">
+      <div class="card-body">
+        <div class="chart-head">
+          <div>
+            <h2 class="chart-title">Titres les plus écoutés</h2>
+            <p class="chart-hint">Par écoutes, sur la période. Cliquez pour voir les écoutes.</p>
+          </div>
+        </div>
+        <ol class="rank-list">
+          {% set top_max = songs[0].plays if songs else 0 %}
+          {% for t in songs %}
+          <li>
+            <a class="rank-row" href="#"
+               data-drill-url="{{ url_with(request, panel, item_type=music_types, title=t.label, author=t.artist, granularity=None) }}"
+               data-drill-title="{{ t.label }}" data-drill-subtitle="{{ t.artist or '' }}">
+              <span class="rank-label" title="{{ t.label }}{% if t.artist %} — {{ t.artist }}{% endif %}">{{ t.label }}{% if t.artist %} <span class="text-muted small">· {{ t.artist }}</span>{% endif %}</span>
+              <span class="num fw-semibold">{{ t.plays | num }}</span>
+              <span class="small text-muted">écoute(s)</span>
+              <span></span>
+              <span class="rank-bar"><span style="width: {{ (t.plays / top_max * 100) if top_max else 0 }}%"></span></span>
+            </a>
+          </li>
+          {% endfor %}
+        </ol>
+      </div>
+    </div>
+  </div>
+  <div class="col-xl-6">
+    {{ m.chart_card("minutesChart", "Temps d'écoute estimé", hint="Estimé à partir de l'écart entre deux écoutes.", height=260) }}
+  </div>
+</div>
+
+{% if heatmap_max %}
+<div class="mb-4">
+  {{ m.heatmap_card(request, "Quand vous écoutez",
+                    "Écoutes par jour de la semaine et heure. Cliquez sur une case pour voir les écoutes.",
+                    heatmap, heatmap_max, weekday_names, panel, "écoutes",
+                    drill_params={'item_type': music_types}) }}
+</div>
+{% endif %}
+{% endif %}
+
+{% if collection.library or collection.playlists %}
+<div class="row g-3 mb-4">
+  {% if collection.playlists %}
+  <div class="col-xl-6">
+    <div class="card chart-card h-100">
+      <div class="card-body">
+        <div class="chart-head">
+          <div>
+            <h2 class="chart-title">Playlists</h2>
+            <p class="chart-hint">Titres et vidéos ajoutés, toutes dates confondues. Cliquez pour les voir.</p>
+          </div>
+        </div>
+        <ol class="rank-list">
+          {% set top_max = collection.playlists[0].entries %}
+          {% for pl in collection.playlists %}
+          <li>
+            <a class="rank-row" href="#"
+               data-drill-url="{{ url_with(request, panel, item_type=playlist_types, context=pl.label, date_from=None, date_to=None, granularity=None) }}"
+               data-drill-title="{{ pl.label }}" data-drill-subtitle="{{ pl.entries | num }} élément(s)">
+              <span class="rank-label" title="{{ pl.label }}">{{ pl.label }}</span>
+              <span class="num fw-semibold">{{ pl.entries | num }}</span>
+              <span class="small text-muted">{% if pl.last %}dernier ajout le {{ pl.last | date_fr }}{% endif %}</span>
+              <span></span>
+              <span class="rank-bar"><span style="width: {{ (pl.entries / top_max * 100) if top_max else 0 }}%"></span></span>
+            </a>
+          </li>
+          {% endfor %}
+        </ol>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+  {% if collection.library %}
+  <div class="col-xl-6">
+    <div class="card chart-card h-100">
+      <div class="card-body">
+        <div class="chart-head">
+          <div>
+            <h2 class="chart-title">Bibliothèque musicale</h2>
+            <p class="chart-hint">
+              <a href="#" data-drill-url="{{ url_with(request, panel, item_type=library_types, date_from=None, date_to=None, granularity=None) }}"
+                 data-drill-title="Bibliothèque musicale" data-drill-subtitle="{{ collection.library | num }} titre(s)">{{ collection.library | num }} titre(s)</a>
+              ajoutés à la bibliothèque. Albums les plus présents :
+            </p>
+          </div>
+        </div>
+        <ol class="rank-list">
+          {% set top_max = collection.albums[0].songs if collection.albums else 0 %}
+          {% for al in collection.albums %}
+          <li>
+            <div class="rank-row">
+              <span class="rank-label" title="{{ al.label }}">{{ al.label }}{% if al.artist %} <span class="text-muted small">· {{ al.artist }}</span>{% endif %}</span>
+              <span class="num fw-semibold">{{ al.songs | num }}</span>
+              <span class="small text-muted">titre(s)</span>
+              <span></span>
+              <span class="rank-bar"><span style="width: {{ (al.songs / top_max * 100) if top_max else 0 }}%"></span></span>
+            </div>
+          </li>
+          {% endfor %}
+        </ol>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/chart.umd.min.js"></script>
+<script>
+(function () {
+  var data = {{ dashboard | tojson }};
+  var source = {{ platform.key | tojson }};
+  var musicTypes = {{ music_types | tojson }};
+  if (!data.total_plays) { return; }
+
+  function playsDrill(index) {
+    var range = data.ranges[index];
+    return {
+      url: TB.url('/p/' + source + '/panel', {
+        item_type: musicTypes, date_from: range[0], date_to: range[1],
+      }),
+      title: 'Écoutes',
+      subtitle: data.labels[index],
+    };
+  }
+
+  TB.bar('playsChart', { labels: data.labels, series: data.plays_series, kind: 'number', drill: playsDrill });
+  TB.bar('minutesChart', { labels: data.labels, series: data.minutes_series, kind: 'minutes', drill: playsDrill });
+})();
+</script>
+{% endblock %}
