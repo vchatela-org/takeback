@@ -246,13 +246,17 @@ def batch_detail(batch_id: int, request: Request, db: Session = Depends(get_db))
 
     extract_dir = batch_extract_dir(batch_id)
     has_extracted_files = extract_dir.exists() and any(extract_dir.iterdir())
+    # Zips are deleted once an import ends: still there, they are what an
+    # interrupted import can be resumed from (its extraction may be partial,
+    # so it is resumed rather than re-analyzed).
+    can_resume = batch.status not in processing.IN_PROGRESS and bool(batch_uploads(batch_id))
 
     return templates.TemplateResponse(
         request, "batch_detail.html",
         {
             "batch": batch, "batch_id": batch.id, "batch_stats": batch_stats,
             "state": anonymize.get_state(batch.id), "categories": categories,
-            "has_extracted_files": has_extracted_files,
+            "has_extracted_files": has_extracted_files, "can_resume": can_resume,
             "anonymize_error": anonymize.get_error_detail(batch.id),
             "anonymize_warnings": anonymize.get_warnings(batch.id),
         },
@@ -267,6 +271,8 @@ def reanalyze(batch_id: int, background_tasks: BackgroundTasks, db: Session = De
     batch = crud.get_batch(db, batch_id)
     if not batch:
         raise HTTPException(status_code=404, detail="Import introuvable")
+    if batch.status in processing.IN_PROGRESS:
+        raise HTTPException(status_code=409, detail="Cet import est déjà en cours de traitement")
     extract_dir = batch_extract_dir(batch_id)
     if not extract_dir.exists() or not any(extract_dir.iterdir()):
         raise HTTPException(status_code=400, detail="Aucun fichier extrait à réanalyser pour cet import")
@@ -277,6 +283,25 @@ def reanalyze(batch_id: int, background_tasks: BackgroundTasks, db: Session = De
     batch.error_message = None
     db.commit()
     background_tasks.add_task(processing.reanalyze_import, batch_id)
+    return RedirectResponse(f"/imports/{batch.id}", status_code=303)
+
+
+@router.post("/imports/{batch_id}/resume")
+def resume(batch_id: int, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+    """Start over an import a restart cut off, from the zips it had
+    received (see processing.recover_interrupted_imports)."""
+    batch = crud.get_batch(db, batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="Import introuvable")
+    if batch.status in processing.IN_PROGRESS:
+        raise HTTPException(status_code=409, detail="Cet import est déjà en cours de traitement")
+    if not batch_uploads(batch_id):
+        raise HTTPException(status_code=400, detail="Plus aucune archive reçue pour cet import : relancez un import complet")
+    # As for a re-analysis: flipped here so the page polls from the start.
+    batch.status = ImportStatus.extracting
+    batch.error_message = None
+    db.commit()
+    background_tasks.add_task(processing.resume_import, batch_id)
     return RedirectResponse(f"/imports/{batch.id}", status_code=303)
 
 

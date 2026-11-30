@@ -93,6 +93,12 @@ unprivileged user `takeback` (uid/gid 1000); if `./data` was created by an
 earlier container that ran as root, hand it over once with
 `sudo chown -R 1000:1000 data`.
 
+Imports run inside the app's process. An import still running when the app
+restarts (a redeploy, a crash) is marked interrupted at the next start, and
+its page offers to pick it up: **Reprendre l'import** starts it over from the
+zips it had received, without uploading them again; an interrupted
+re-analysis can simply be run again.
+
 ## Usage
 
 1. On the **Imports** page, drop the `.zip` archive downloaded from Amazon,
@@ -231,7 +237,7 @@ above).
 | GET | `/api/imports/{id}` | Import detail |
 | POST | `/api/imports` | Create an import (multipart upload, one or several merged `.zip`) |
 | DELETE | `/api/imports/{id}` | Delete an import and its data |
-| POST | `/api/imports/{id}/reanalyze` | Re-run detection + parsing on the files already extracted, without re-uploading |
+| POST | `/api/imports/{id}/reanalyze` | Re-run detection + parsing on the files already extracted, without re-uploading (409 while the import is in progress) |
 | POST | `/api/imports/{id}/anonymize` | Start generating an anonymised version |
 | GET | `/api/imports/{id}/anonymize` | Anonymisation state (`none`/`building`/`ready`/`error`) |
 | GET | `/api/imports/{id}/anonymize/download` | Download the anonymised archive |
