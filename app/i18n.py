@@ -88,6 +88,7 @@ CATALOGS: Dict[str, Dict[str, str]] = {
         "view.video": "Vidéo",
         "view.music": "Musique",
         "view.rides": "Courses",
+        "view.travel": "Voyages",
 
         # Where to ask a platform for your export, shown on its page.
         "export.amazon": "Compte › Paramètres de confidentialité › Demander vos données",
@@ -96,6 +97,7 @@ CATALOGS: Dict[str, Dict[str, str]] = {
         "export.linkedin": "Préférences › Confidentialité des données › Obtenir une copie de vos données",
         "export.seazon": "Mon compte › Mes données personnelles › Demander mes données (RGPD)",
         "export.zalando": "Mon compte › Mes données › Télécharger mes données",
+        "export.booking": "Mon compte › Paramètres de confidentialité › Demander vos données",
     },
     "en": {
         "a11y.close": "Close",
@@ -129,6 +131,7 @@ CATALOGS: Dict[str, Dict[str, str]] = {
         "view.video": "Video",
         "view.music": "Music",
         "view.rides": "Rides",
+        "view.travel": "Travel",
 
         "export.amazon": "Account › Privacy settings › Request your data",
         "export.facebook": "Accounts Center › Download your information (JSON format)",
@@ -136,6 +139,7 @@ CATALOGS: Dict[str, Dict[str, str]] = {
         "export.linkedin": "Settings › Data privacy › Get a copy of your data",
         "export.seazon": "My account › My personal data › Request my data (GDPR)",
         "export.zalando": "My account › My data › Download my data",
+        "export.booking": "My account › Privacy settings › Request your data",
     },
 }
 
@@ -208,6 +212,17 @@ TYPE_LABELS: Dict[str, Dict[str, str]] = {
         "uber_eats_canceled": "Cancelled Uber Eats order",
         "uber_eats_item": "Ordered item",
         "uber_support_message": "Support message",
+        # Booking.com.
+        "booking_stay": "Stay",
+        "booking_stay_canceled": "Cancelled stay",
+        "booking_review": "Review",
+        "booking_review_photo": "Review photo",
+        "booking_search": "Search",
+        "booking_flight": "Flight",
+        "booking_flight_extra": "Flight extra",
+        "booking_car_rental": "Car rental",
+        "booking_wishlist_item": "Saved to a list",
+        "booking_promotion": "Promotion",
         # Reddit.
         "announcement": "Announcement",
         "post_vote": "Post vote",

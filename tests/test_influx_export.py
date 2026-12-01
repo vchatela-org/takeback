@@ -275,12 +275,13 @@ def test_push_one_platform_rebuilds_it_in_batches(db, influx, monkeypatch):
     assert run.status == "ok", run.message
     # Created with year-long shards, not one shard per week of history.
     assert [q for _db, q in influx.queries if q.startswith("CREATE")] == [
-        f'CREATE DATABASE "{name}" WITH SHARD DURATION 52w' for name in ("DigitalStats", "MediaStats", "ShoppingStats")
+        f'CREATE DATABASE "{name}" WITH SHARD DURATION 52w'
+        for name in ("DigitalStats", "MediaStats", "ShoppingStats", "TravelStats")
     ]
     drops = [(database, q) for database, q in influx.queries if q.startswith("DROP")]
     assert drops == [
         (database, f"DROP SERIES WHERE \"via\" = 'takeback' AND \"platform\" = '{SOURCE}'")
-        for database in ("DigitalStats", "MediaStats", "ShoppingStats")
+        for database in ("DigitalStats", "MediaStats", "ShoppingStats", "TravelStats")
     ]
     assert all(len(body) <= 2 and precision == "s" for _db, precision, body in influx.writes)
     written = {}
@@ -314,6 +315,7 @@ def test_existing_databases_are_left_alone(db, influx):
     sink.push(db, source=SOURCE)
     assert [q for _db, q in influx.queries if q.startswith("CREATE")] == [
         'CREATE DATABASE "ShoppingStats" WITH SHARD DURATION 52w',
+        'CREATE DATABASE "TravelStats" WITH SHARD DURATION 52w',
     ]
 
 

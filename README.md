@@ -2,7 +2,7 @@
 
 Import, parse and browse the "download your data" exports the platforms give
 you (Facebook, Instagram, Google Takeout, Amazon, LinkedIn, Seazon, Zalando,
-Reddit, AliExpress, Netflix, Uber, and more to come) — a single self-hosted app.
+Reddit, AliExpress, Netflix, Uber, Booking.com, and more to come) — a single self-hosted app.
 
 ## Scope
 
@@ -20,7 +20,7 @@ Where a new source goes:
 
 | The source is... | It goes... | Examples |
 |---|---|---|
-| a platform's whole "your data" archive: many categories, text, made to be browsed | into Takeback, as an import module | Meta, Google Takeout, Amazon (Kindle and Audible included), LinkedIn, Seazon, Zalando, Reddit, AliExpress, Netflix, Uber, the Spotify export |
+| a platform's whole "your data" archive: many categories, text, made to be browsed | into Takeback, as an import module | Meta, Google Takeout, Amazon (Kindle and Audible included), LinkedIn, Seazon, Zalando, Reddit, AliExpress, Netflix, Uber, Booking.com, the Spotify export |
 | measurements to plot or cross-reference, from the source's API and/or its export file | into a dedicated sync tool, which writes to InfluxDB | Renpho, Whoop, MyTherapy, MyFitnessPal, Audiobookshelf (see [Tributary](https://github.com/vchatela-org/tributary)) |
 | a tool that already has its own storage and interface | nowhere: it stays as it is | garmin-grafana, Tautulli, Your Spotify |
 
@@ -103,7 +103,7 @@ re-analysis can simply be run again.
 
 1. On the **Imports** page, drop the `.zip` archive downloaded from Amazon,
    Facebook, Instagram (JSON format), Google Takeout, LinkedIn, Seazon, Zalando,
-   Reddit, AliExpress, Netflix or Uber. For an export split across several zips (common for Facebook on
+   Reddit, AliExpress, Netflix, Uber or Booking.com. For an export split across several zips (common for Facebook on
    large accounts), select them all at once: each file is sent in its own
    request (rather than one multi-gigabyte bundle) via `/imports/start` →
    `/imports/{id}/upload-file` × N → `/imports/{id}/finalize`, so nothing
@@ -261,6 +261,7 @@ everything else (sleep, sport, health...). With `TAKEBACK_INFLUXDB_URL`, a push
 | `MediaStats` | `reading_session` | Kindle and Audible sessions | `source` (`kindle`/`audible`), `kind` (`ebook`/`audiobook`), `device` | `minutes` (f), `sessions` (i), `pages` (i, Kindle), `title` (s) |
 | `MediaStats` | `book_finished` | finished Kindle books | `source`, `kind` | `count` (i), `title` (s) |
 | `MediaStats` | `music_play` | songs played on YouTube Music (Google Takeout) | `source` (`youtube_music`), `kind` (`music`) | `plays` (i), `title` (s), `artist` (s) |
+| `TravelStats` | `stay` | hotel stays booked on Booking.com, at their arrival date (a cancelled booking is not one) | `source` (`booking`), `kind` (`hotel`), `country` (ISO code: `IT`, `FR`...), `purpose` (`leisure`/`business`) | `nights` (i), `stays` (i), `guests` (i) |
 | `ShoppingStats` | `purchase` | purchase lines (Amazon, Seazon, Zalando and AliExpress orders, digital, Audible, Netflix billed periods, Uber rides and Uber Eats orders) | `source`, `kind` (`retail`/`digital`/`audible`/`meal`/`fashion`/`marketplace`/`subscription`/`ride`/`food_delivery`), `department`, `currency` | `amount` (f), `lines` (i), `orders` (i) |
 
 A song played carries no duration: Google's export dates each play and stops
@@ -296,6 +297,11 @@ taken ("UberX", "Green"...) and the amount in the city's currency (fare plus
 tip); an Uber Eats order (`uber_eats_order`, its total, delivery and fees
 included) arrives under `kind=food_delivery` with `department=Uber Eats`. No
 address, city or restaurant leaves the app.
+
+Booking.com's export gives no price at all: its stays are no purchase and go
+to `TravelStats` instead, one point per stay at its arrival date, with its
+nights. The country is the only place that leaves, as an ISO code; the city,
+the property and its address stay in the app.
 
 Rules, all covered by `tests/test_influx_export.py`:
 
@@ -340,3 +346,10 @@ their types), a test, a release. `GET /api/sync/influxdb/preview?measurement=…
 shows the points before any push. A new database also needs its datasource on
 the Grafana side (one InfluxQL source per database).
 
+
+## Credits
+
+The world map of the Voyages tab (`static/world.svg`) and the country names
+(`app/countries.py`) are made with [Natural Earth](https://www.naturalearthdata.com/)
+(public domain), 1:50m admin-0 countries, built by
+`scripts/build_world_map.py`. The app downloads nothing at run time.

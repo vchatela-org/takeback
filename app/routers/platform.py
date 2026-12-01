@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
-from app import crud, importers, platforms, stats
+from app import crud, i18n, importers, platforms, stats
 from app.database import get_db
 from app.importers.meta_common import find_instagram_post_urls
 from app.routers.web import parse_date
@@ -846,6 +846,87 @@ def rides(
         "weekday_names": stats.WEEKDAY_NAMES_FR,
     })
     return templates.TemplateResponse(request, "platform/rides.html", ctx)
+
+
+# ────────────────────────────────────────────────
+# Voyages (Booking.com): where, how long, how far ahead, and what was searched
+# ────────────────────────────────────────────────
+
+@router.get("/travel", response_class=HTMLResponse)
+def travel(
+    source: str, request: Request,
+    granularity: str = "year", date_from: Optional[str] = None, date_to: Optional[str] = None,
+    include_1970: bool = False,
+    db: Session = Depends(get_db),
+):
+    ctx = _page(request, db, source, "travel", include_1970)
+    if ctx is None:
+        return _to_overview(source)
+    granularity = _granularity(granularity)
+    locale = i18n.get_locale()
+
+    period = (parse_date(date_from), parse_date(date_to, end_of_day=True))
+    all_rows = crud.get_dashboard_rows(db, source, stats.TRAVEL_ITEM_TYPES, include_1970=include_1970)
+    rows, canceled = stats.split_stays(stats.in_period(all_rows, *period))
+    searches = stats.in_period(
+        crud.get_dashboard_rows(db, source, stats.TRAVEL_SEARCH_TYPES, include_1970=include_1970), *period)
+    dashboard = stats.build_travel_dashboard(rows, granularity)
+    by_country = stats.build_travel_ranking(rows, "country", limit=None, locale=locale)
+
+    def latest(item_types: List[str], limit: int):
+        items, total = crud.search_items(
+            db, page=1, page_size=limit, source=source, item_type=item_types,
+            date_from=period[0], date_to=period[1], include_1970=include_1970,
+        )
+        return [(item, json.loads(item.fields_json) if item.fields_json else {}) for item in items], total
+
+    reviews, review_count = latest(stats.TRAVEL_REVIEW_TYPES, 6)
+    others, _ = latest(stats.TRAVEL_OTHER_TYPES, 10)
+    search = stats.build_search_dashboard(searches, granularity)
+
+    ctx.update(_period_context(date_from, date_to, _years_of(all_rows)))
+    ctx.update({
+        "granularity": granularity,
+        "dashboard": dashboard,
+        "countries": by_country[:10],
+        "country_count": len(by_country),
+        "world": stats.build_travel_map(by_country),
+        "cities": stats.build_travel_ranking(rows, "city"),
+        "hotels": [e for e in stats.build_travel_ranking(rows, "hotel", limit=None) if e["stays"] > 1][:10],
+        "bands": stats.build_travel_bands(rows),
+        "trips": stats.build_trips(rows, locale=locale, limit=12),
+        "canceled_count": len(canceled),
+        "search": search,
+        "searches_per_stay": round(search["total"] / dashboard["total_stays"]) if dashboard["total_stays"] else None,
+        "reviews": reviews,
+        "review_count": review_count,
+        "others": others,
+        "stay_types": stats.TRAVEL_ITEM_TYPES,
+        "search_types": stats.TRAVEL_SEARCH_TYPES,
+        "review_types": stats.TRAVEL_REVIEW_TYPES,
+        "avg_nights": round(dashboard["total_nights"] / dashboard["total_stays"], 1)
+        if dashboard["total_stays"] else None,
+    })
+    return templates.TemplateResponse(request, "platform/travel.html", ctx)
+
+
+@router.get("/travel/panel", response_class=HTMLResponse)
+def travel_panel(
+    source: str, request: Request,
+    by: Optional[str] = None, value: Optional[str] = None, canceled: bool = False,
+    date_from: Optional[str] = None, date_to: Optional[str] = None,
+    include_1970: bool = False, db: Session = Depends(get_db),
+):
+    """The stays behind a map country, a ranking row (`by` country, city or
+    hotel, and its `value`), a trip (`by=trip`) or a bar of the nights chart
+    (a period); the cancelled ones with `canceled`. Selected in Python: the
+    city and the trip are fields (see app/importers/booking.py)."""
+    rows = crud.get_dashboard_rows(db, source, stats.TRAVEL_ITEM_TYPES, include_1970=include_1970)
+    ids = stats.select_stays(rows, by, value, canceled, parse_date(date_from), parse_date(date_to, end_of_day=True))
+    return _items_panel_response(
+        request, crud.get_items_by_ids(db, ids[:PANEL_LIMIT]), len(ids),
+        browse_url=f"/browse?source={source}&item_type={stats.TRAVEL_ITEM_TYPES[0]}",
+    )
 
 
 # ────────────────────────────────────────────────

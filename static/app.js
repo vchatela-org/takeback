@@ -743,6 +743,95 @@
     });
   });
 
+  /* World map (static/world.svg, built by scripts/build_world_map.py): one
+     hue, opacity carries the value, like the heatmaps; a country with no
+     data stays the neutral surface. cfg: {data: {cc: entry}, metric (the
+     entry's number to shade by), unit, tip(entry) -> tooltip text,
+     drill(entry) -> {url, title, subtitle}, zoom: id of the "your
+     countries" toggle}. A coloured country opens its items in the side
+     panel (click, Enter or Space). */
+  function worldMap(id, cfg) {
+    var box = document.getElementById(id);
+    if (!box) return;
+    fetch('/static/world.svg').then(function (response) { return response.text(); }).then(function (text) {
+      box.innerHTML = text; // the app's own static file, never user content
+      var svg = box.querySelector('svg');
+      if (!svg) return;
+      var world = svg.getAttribute('viewBox');
+      svg.setAttribute('role', 'img');
+      svg.setAttribute('aria-label', box.getAttribute('aria-label') || '');
+      var max = 0;
+      Object.keys(cfg.data).forEach(function (cc) { max = Math.max(max, cfg.data[cc][cfg.metric] || 0); });
+      var marked = [];
+      svg.querySelectorAll('[data-cc]').forEach(function (el) {
+        var entry = cfg.data[el.getAttribute('data-cc')];
+        if (!entry || !entry[cfg.metric]) return;
+        // Square root: a country of 60 nights should not wash out one of 3.
+        var v = max ? 0.18 + 0.82 * Math.sqrt(entry[cfg.metric] / max) : 0;
+        el.classList.add('has-data');
+        el.style.setProperty('--v', v.toFixed(3));
+        el.setAttribute('tabindex', '0');
+        el.setAttribute('role', 'button');
+        el.setAttribute('aria-label', cfg.tip(entry));
+        var target = cfg.drill(entry);
+        el.setAttribute('data-drill-url', target.url);
+        el.setAttribute('data-drill-title', target.title);
+        el.setAttribute('data-drill-subtitle', target.subtitle);
+        marked.push(el);
+      });
+
+      var tip = document.createElement('div');
+      tip.className = 'map-tip';
+      tip.hidden = true;
+      box.appendChild(tip);
+      function show(evt) {
+        var el = evt.target.closest && evt.target.closest('.has-data');
+        if (!el || privacyOn()) { tip.hidden = true; return; }
+        tip.textContent = el.getAttribute('aria-label');
+        tip.hidden = false;
+        var rect = box.getBoundingClientRect();
+        var x = (evt.clientX !== undefined ? evt.clientX : el.getBoundingClientRect().left) - rect.left;
+        var y = (evt.clientY !== undefined ? evt.clientY : el.getBoundingClientRect().top) - rect.top;
+        tip.style.left = Math.min(x + 12, rect.width - tip.offsetWidth - 4) + 'px';
+        tip.style.top = Math.max(y - tip.offsetHeight - 10, 0) + 'px';
+      }
+      svg.addEventListener('mousemove', show);
+      svg.addEventListener('focusin', show);
+      svg.addEventListener('mouseleave', function () { tip.hidden = true; });
+      svg.addEventListener('focusout', function () { tip.hidden = true; });
+
+      // "Your countries": the box around every coloured country, padded and
+      // widened to the map's own proportions.
+      var toggle = cfg.zoom && document.getElementById(cfg.zoom);
+      if (!toggle || !marked.length) { if (toggle) toggle.hidden = true; return; }
+      var full = world.split(/\s+/).map(Number);
+      var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      marked.forEach(function (el) {
+        // A path's main landmass (data-main, from the build script): France
+        // without Guiana, the US without Alaska and Hawaii. A dot has none.
+        var main = (el.getAttribute('data-main') || '').split(' ').map(Number);
+        if (main.length !== 4) {
+          var b = el.getBBox();
+          main = [b.x, b.y, b.x + b.width, b.y + b.height];
+        }
+        x0 = Math.min(x0, main[0]); y0 = Math.min(y0, main[1]);
+        x1 = Math.max(x1, main[2]); y1 = Math.max(y1, main[3]);
+      });
+      if (!isFinite(x0)) { toggle.hidden = true; return; }
+      var pad = 24, ratio = full[2] / full[3];
+      var w = Math.max(x1 - x0 + 2 * pad, 120), h = Math.max(y1 - y0 + 2 * pad, 120 / ratio);
+      if (w / h > ratio) { h = w / ratio; } else { w = h * ratio; }
+      var cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+      var fitted = [Math.max(cx - w / 2, 0), Math.max(cy - h / 2, 0), Math.min(w, full[2]), Math.min(h, full[3])].join(' ');
+      toggle.addEventListener('change', function (evt) {
+        var input = evt.target.closest('input');
+        if (!input) return;
+        svg.setAttribute('viewBox', input.value === 'fit' ? fitted : world);
+        box.classList.toggle('is-zoomed', input.value === 'fit');
+      });
+    });
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
     document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (el) { new bootstrap.Tooltip(el); });
     syncPrivacyButtons(document.documentElement.classList.contains('tb-privacy'));
@@ -751,6 +840,7 @@
   window.TB = {
     bar: bar,
     line: line,
+    worldMap: worldMap,
     useNet: useNet,
     charts: charts,
     fmt: fmt,
