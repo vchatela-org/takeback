@@ -33,7 +33,7 @@ from typing import Any, Optional
 from faker import Faker
 
 from app.database import anonymized_artifact
-from app.importers import aliexpress, linkedin, netflix, xlsx, zalando
+from app.importers import aliexpress, linkedin, netflix, uber, xlsx, zalando
 
 # Field names (lowercased) whose string value is a person's name-like identity.
 NAME_KEYS = {
@@ -488,6 +488,25 @@ def _netflix_cell(anonymizer: Anonymizer, column: str, value: str) -> Optional[s
     return None
 
 
+def _uber_cell(anonymizer: Anonymizer, column: str, value: str) -> Optional[str]:
+    """One cell of an Uber CSV, by what its column is
+    (uber.anonymization_kind); None leaves it to the generic CSV rule. A city,
+    a restaurant, an address or an order id gets the same fake value
+    throughout the archive, so the anonymized copy still groups an order's
+    rows and ranks rides per city."""
+    kind = uber.anonymization_kind(column)
+    if kind == "enum":
+        return value if uber.keeps_enum_value(value) else anonymizer._pseudo_text(value)
+    if kind == "label":
+        return anonymizer._remember("label:" + value, lambda: anonymizer._faker.sentence(nb_words=3).rstrip("."))
+    if kind == "id":
+        return anonymizer._remember("id:" + value, lambda: anonymizer._faker.uuid4())
+    return None
+
+
+_CSV_CELL_RULES = {"netflix": _netflix_cell, "uber": _uber_cell}
+
+
 _MONEY_NUMBER_RE = re.compile(r"\d[\d.,]*\d|\d")
 
 
@@ -579,7 +598,8 @@ def _anonymize_one_file(zf: zipfile.ZipFile, anonymizer: Anonymizer, paths: Path
             # Zalando's orders-products.csv has no header row: its first line is
             # an order line, so the column names have to come from the importer.
             header = zalando.csv_header_for(path) if source_key == "zalando" else None
-            cell_rule = (lambda col, val: _netflix_cell(anonymizer, col, val)) if source_key == "netflix" else None
+            rule = _CSV_CELL_RULES.get(source_key or "")
+            cell_rule = (lambda col, val: rule(anonymizer, col, val)) if rule else None
             zf.writestr(new_rel, _anonymize_csv(
                 anonymizer, path.read_text(encoding="utf-8", errors="replace"), escapechar, header, cell_rule,
             ))

@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Courses — {{ platform.label }}{% endblock %}
+
+{% set d = dashboard %}
+{% set panel = '/p/' ~ platform.key ~ '/panel' %}
+
+{% macro ride_ranking(title, hint, entries, drill_key) -%}
+<div class="card chart-card h-100">
+  <div class="card-body">
+    <div class="chart-head">
+      <div>
+        <h2 class="chart-title">{{ title }}</h2>
+        <p class="chart-hint">{{ hint }}</p>
+      </div>
+    </div>
+    <ol class="rank-list">
+      {% set top_max = entries[0].trips if entries else 0 %}
+      {% for e in entries %}
+      <li>
+        <a class="rank-row" href="#"
+           data-drill-url="{{ url_with(request, panel, item_type=ride_types, granularity=None, **{drill_key: e.label}) }}"
+           data-drill-title="{{ e.label }}" data-drill-subtitle="{{ e.trips | num }} course(s)">
+          <span class="rank-label" title="{{ e.label }}">{{ e.label }}</span>
+          <span class="num fw-semibold">{{ e.trips | num }}</span>
+          <span class="small text-muted">{{ e.km | num(1) }} km</span>
+          <span></span>
+          <span class="rank-bar"><span style="width: {{ (e.trips / top_max * 100) if top_max else 0 }}%"></span></span>
+        </a>
+      </li>
+      {% endfor %}
+    </ol>
+  </div>
+</div>
+{%- endmacro %}
+
+{% block content %}
+{% include "platform/_header.html" %}
+
+{% call m.filter_bar(request, date_from, date_to, years, granularity, undated) %}{% endcall %}
+
+{% if d.total_trips == 0 %}
+<div class="card">
+  <div class="card-body empty-state">
+    <i class="bi bi-car-front"></i>
+    <p class="mt-2 mb-0">Aucune course sur cette période.</p>
+  </div>
+</div>
+{% else %}
+
+<div class="row row-cols-1 row-cols-sm-2 row-cols-xl-4 g-3 mb-4">
+  <div class="col">{{ m.kpi("Courses", d.total_trips | num, icon="bi-car-front",
+                            sub=((canceled_count | num) ~ " annulée(s) en plus") if canceled_count else None,
+                            tooltip="Les courses effectuées. Les courses annulées, avec ou sans frais, sont comptées à part.") }}</div>
+  <div class="col">{{ m.kpi("Distance", (d.total_km | num(1)) ~ " km", icon="bi-signpost-split",
+                            sub=("≈ " ~ (avg_km | num(1)) ~ " km par course") if avg_km else None) }}</div>
+  <div class="col">{{ m.kpi("Temps en voiture", total_minutes_label, icon="bi-stopwatch",
+                            sub=((ride_days | num) ~ " jour(s) avec une course")) }}</div>
+  <div class="col">{{ m.kpi("Dépensé", (d.total_spend | money(d.currency)) if d.total_spend is not none else "—",
+                            icon="bi-wallet2",
+                            sub=(("≈ " ~ (avg_spend | money(d.currency)) ~ " par course") if avg_spend
+                                 else "plusieurs devises : voir l'onglet Achats" if d.total_spend is none else None),
+                            tooltip="Prix de la course et pourboire, convertis dans la devise principale de l'export avec les taux qu'Uber y donne (le prix d'origine reste sur chaque course). Les frais d'annulation et Uber Eats sont dans l'onglet Achats."
+                                    ~ ((" " ~ (unpriced_trips | num) ~ " course(s) sans prix dans l'export, hors total et hors moyenne.") if unpriced_trips else "")) }}</div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-xl-7">
+    {{ m.chart_card("tripsChart", "Courses", hint="Cliquez sur une barre pour voir les courses.", height=320, values_toggle=True) }}
+  </div>
+  <div class="col-xl-5">
+    {{ ride_ranking("Par service", "Les produits Uber utilisés, par nombre de courses. Cliquez pour voir les courses.", services, "author") }}
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-xl-6">
+    {{ ride_ranking("Villes" ~ ((" (" ~ (city_count | num) ~ ")") if city_count > 1 else ""),
+                    "Où les courses ont été prises. Cliquez pour voir les courses.", cities, "q") }}
+  </div>
+  <div class="col-xl-6">
+    {{ ride_ranking("Destinations les plus fréquentes", "Par nombre de courses. Cliquez pour voir les courses.", destinations, "q") }}
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-12">
+    {{ m.chart_card("kmChart", "Distance parcourue", hint="Kilomètres par période.", height=240) }}
+  </div>
+</div>
+
+{% if heatmap_max %}
+<div class="mb-4">
+  {{ m.heatmap_card(request, "Quand vous prenez Uber",
+                    "Courses par jour de la semaine et heure de prise en charge (heure de la ville). Cliquez sur une case pour voir les courses.",
+                    heatmap, heatmap_max, weekday_names, panel, "courses",
+                    drill_params={'item_type': ride_types}) }}
+</div>
+{% endif %}
+
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/chart.umd.min.js"></script>
+<script>
+(function () {
+  var data = {{ dashboard | tojson }};
+  var source = {{ platform.key | tojson }};
+  var rideTypes = {{ ride_types | tojson }};
+  if (!data.total_trips) { return; }
+
+  function tripsDrill(index) {
+    var range = data.ranges[index];
+    return {
+      url: TB.url('/p/' + source + '/panel', {
+        item_type: rideTypes, date_from: range[0], date_to: range[1],
+      }),
+      title: 'Courses',
+      subtitle: data.labels[index],
+    };
+  }
+
+  TB.bar('tripsChart', { labels: data.labels, series: data.trips_series, kind: 'number', drill: tripsDrill });
+  TB.bar('kmChart', { labels: data.labels, series: data.km_series, kind: 'number', drill: tripsDrill });
+})();
+</script>
+{% endblock %}

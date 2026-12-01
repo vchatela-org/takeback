@@ -74,9 +74,15 @@ ALIEXPRESS_REFUND_TYPE = "aliexpress_refund"
 # A Netflix billed period (app/importers/netflix.py): a subscription charge,
 # its own type too -- no department, no address; the plan it paid for instead.
 NETFLIX_PAYMENT_TYPE = "netflix_payment"
+# Uber (app/importers/uber.py): a ride taken, a ride cancelled for a fee and
+# an Uber Eats order (its total, fees included) -- each its own type, all
+# three under the product or service they were (fields["Service"]).
+UBER_TRIP_TYPE = "uber_trip"
+UBER_CANCELLATION_FEE_TYPE = "uber_cancellation_fee"
+UBER_EATS_ORDER_TYPE = "uber_eats_order"
 PURCHASE_LINE_ITEM_TYPES = [
     "order_item", "digital_order", "audible_order", SEAZON_ORDER_TYPE, ZALANDO_ORDER_TYPE, ALIEXPRESS_ORDER_TYPE,
-    NETFLIX_PAYMENT_TYPE,
+    NETFLIX_PAYMENT_TYPE, UBER_TRIP_TYPE, UBER_CANCELLATION_FEE_TYPE, UBER_EATS_ORDER_TYPE,
 ]
 RETURN_ITEM_TYPES = ["return", "return_status", SEAZON_REFUND_TYPE, ZALANDO_RETURN_TYPE, ALIEXPRESS_REFUND_TYPE]
 PURCHASE_ITEM_TYPES = PURCHASE_LINE_ITEM_TYPES + RETURN_ITEM_TYPES
@@ -983,6 +989,97 @@ def build_music_collection(rows: List[DashboardRow]) -> Dict:
 
 
 # ────────────────────────────────────────────────
+# Rides (Uber): how many, how far, how long, where, and what they cost
+# ────────────────────────────────────────────────
+
+RIDE_ITEM_TYPES = [UBER_TRIP_TYPE]
+# A ride that didn't happen: counted beside the rides, never in them.
+RIDE_CANCELED_TYPES = ["uber_trip_canceled", UBER_CANCELLATION_FEE_TYPE]
+RIDE_DISTANCE_FIELD = "Distance"
+RIDE_DURATION_FIELD = "Durée"
+RIDE_DESTINATION_FIELD = "Arrivée"
+
+
+def ride_km(fields: Dict) -> float:
+    return extract_leading_number(fields.get(RIDE_DISTANCE_FIELD)) or 0.0
+
+
+def ride_minutes(fields: Dict) -> float:
+    return extract_leading_number(fields.get(RIDE_DURATION_FIELD)) or 0.0
+
+
+def build_ride_dashboard(rows: List[DashboardRow], granularity: str) -> Dict:
+    """Rides and kilometres per bucket, plus totals (undated rides counted
+    in the totals, as on the Vidéo tab). Spend is only added up when every
+    ride is in one currency -- `currency` is None otherwise, and the tab
+    then shows no total rather than adding pounds to euros."""
+    bucket_set = set()
+    trips: Dict[datetime, int] = {}
+    km: Dict[datetime, float] = {}
+    total_km = total_minutes = total_spend = 0.0
+    priced = 0
+    currencies = set()
+    for _id, ts, _item_type, _context, _content, fields_json in rows:
+        fields = _fields(fields_json)
+        distance = ride_km(fields)
+        total_km += distance
+        total_minutes += ride_minutes(fields)
+        total_spend += purchase_amount(fields)
+        priced += 1 if fields.get("Montant") else 0
+        currency = extract_currency(fields.get("Montant"))
+        if currency:
+            currencies.add(currency)
+        if ts is None:
+            continue
+        bucket = _bucket_key(ts, granularity)
+        bucket_set.add(bucket)
+        trips[bucket] = trips.get(bucket, 0) + 1
+        km[bucket] = km.get(bucket, 0.0) + distance
+    buckets, axis = _axis(bucket_set, granularity)
+    currency = currencies.pop() if len(currencies) == 1 else None
+    axis.update({
+        "trips_series": [{"label": "Courses", "slot": 0, "keys": RIDE_ITEM_TYPES,
+                          "data": [trips.get(b, 0) for b in buckets]}],
+        "km_series": [{"label": "Distance (km)", "slot": 0, "keys": RIDE_ITEM_TYPES,
+                       "data": [round(km.get(b, 0.0), 1) for b in buckets]}],
+        "total_trips": len(rows),
+        "total_km": round(total_km, 1),
+        "total_minutes": total_minutes,
+        "total_spend": round(total_spend, 2) if currency or not currencies else None,
+        # Rides with a price: some older ones only kept their tip.
+        "priced_trips": priced,
+        "currency": currency,
+    })
+    return axis
+
+
+def build_ride_ranking(rows: List[DashboardRow], by: str, limit: Optional[int] = 15) -> List[Dict]:
+    """Rides grouped by product (by="service", the item's author), city
+    (by="city", its content) or destination (by="destination"):
+    [{label, trips, km, last}], most rides first."""
+    totals: Dict[str, Dict] = {}
+    for _id, ts, _item_type, _context, content, fields_json in rows:
+        fields = _fields(fields_json)
+        if by == "service":
+            label = fields.get("Service")
+        elif by == "city":
+            label = content
+        else:
+            label = fields.get(RIDE_DESTINATION_FIELD)
+        if not label:
+            continue
+        entry = totals.setdefault(label.casefold(), {"label": label, "trips": 0, "km": 0.0, "last": None})
+        entry["trips"] += 1
+        entry["km"] += ride_km(fields)
+        entry["last"] = _latest(entry["last"], ts)
+    ranked = sorted(totals.values(), key=lambda e: (-e["trips"], e["label"].casefold()))
+    ranked = ranked[:limit] if limit else ranked
+    for entry in ranked:
+        entry["km"] = round(entry["km"], 1)
+    return ranked
+
+
+# ────────────────────────────────────────────────
 # Purchases & returns (Amazon)
 # ────────────────────────────────────────────────
 
@@ -995,6 +1092,9 @@ _PURCHASE_TYPES = {
     ZALANDO_ORDER_TYPE: "Commandes",
     ALIEXPRESS_ORDER_TYPE: "Commandes",
     NETFLIX_PAYMENT_TYPE: "Abonnements",
+    UBER_TRIP_TYPE: "Courses",
+    UBER_CANCELLATION_FEE_TYPE: "Courses",
+    UBER_EATS_ORDER_TYPE: "Commandes de repas",
 }
 _RETURN_AMOUNT_FIELD = {
     "return": "Montant remboursé", "return_status": "Montant", SEAZON_REFUND_TYPE: "Montant remboursé",
@@ -1023,6 +1123,10 @@ _CURRENCY_CATEGORY_LABEL = "Devise"
 # A Netflix payment's category is the plan it paid for, as its importer names
 # it under this field.
 _NETFLIX_CATEGORY_FIELD = "Offre"
+# An Uber purchase's category is the product it was ("UberX", "Green"...),
+# "Uber Eats" for an order, "Frais d'annulation" for a cancelled ride's fee.
+_UBER_CATEGORY_FIELD = "Service"
+_UBER_TYPES = {UBER_TRIP_TYPE, UBER_CANCELLATION_FEE_TYPE, UBER_EATS_ORDER_TYPE}
 
 # Dimensions purchases can be split by -- UI key -> the label the purchase
 # list and the charts show for it. "none" and "category" are handled
@@ -1050,6 +1154,12 @@ _PURCHASE_GROUP_FIELDS = {
     "website": "Site",
     "product_condition": "État du produit",
 }
+# Fields only one platform's lines carry, read the same way: kept apart so
+# the full set above (what an Amazon-shaped source gets) doesn't grow them.
+_EXTRA_GROUP_FIELDS = {
+    "restaurant": "Restaurant",
+    "city": "Ville",
+}
 
 PURCHASE_GROUP_DIMENSIONS = {
     "category": "Département",
@@ -1063,6 +1173,7 @@ PURCHASE_GROUP_DIMENSIONS = {
 # only ever answer "Non renseigné".
 _PURCHASE_EXTRA_DIMENSIONS_BY_SOURCE = {
     "seazon": {"formula": "Formule"},
+    "uber": dict(_EXTRA_GROUP_FIELDS),
 }
 
 # What one platform's purchase page offers, and what it calls the category
@@ -1089,16 +1200,19 @@ _PURCHASE_DIMENSIONS_BY_SOURCE = {
     # A Netflix payment carries the plan it paid for (read as its category),
     # how it was paid and its status -- nothing was shipped.
     "netflix": ("category", "none", "payment_method", "status"),
+    # An Uber ride carries its product (read as its category), its city and
+    # how it was paid; an Uber Eats order its restaurant and city too.
+    "uber": ("category", "none", "city", "restaurant", "payment_method"),
 }
 _PURCHASE_CATEGORY_LABELS_BY_SOURCE = {
     "seazon": "Catégorie", "zalando": "Boutique", "aliexpress": _CURRENCY_CATEGORY_LABEL,
-    "netflix": _NETFLIX_CATEGORY_FIELD,
+    "netflix": _NETFLIX_CATEGORY_FIELD, "uber": _UBER_CATEGORY_FIELD,
 }
 # The item type a platform's own order lines use, for the one link that has
 # to name it: a return's "what was ordered" column (templates/browse.html).
 _PURCHASE_LINE_TYPE_BY_SOURCE = {
     "seazon": SEAZON_ORDER_TYPE, "zalando": ZALANDO_ORDER_TYPE, "aliexpress": ALIEXPRESS_ORDER_TYPE,
-    "netflix": NETFLIX_PAYMENT_TYPE,
+    "netflix": NETFLIX_PAYMENT_TYPE, "uber": UBER_TRIP_TYPE,
 }
 
 _NO_GROUPING_LABEL = "Total"
@@ -1183,6 +1297,8 @@ def purchase_category(item_type: str, fields: Dict) -> str:
         return extract_currency(fields.get("Montant")) or "Sans devise"
     if item_type == NETFLIX_PAYMENT_TYPE:
         return fields.get(_NETFLIX_CATEGORY_FIELD) or "Sans offre"
+    if item_type in _UBER_TYPES:
+        return fields.get(_UBER_CATEGORY_FIELD) or "Uber"
     return _DIGITAL_CATEGORY_LABEL
 
 
@@ -1197,7 +1313,7 @@ def purchase_group(item_type: str, fields: Dict, dimension: str) -> str:
         return purchase_category(item_type, fields)
     if dimension == "formula":
         return formula_name(fields)
-    field_name = _PURCHASE_GROUP_FIELDS.get(dimension)
+    field_name = _PURCHASE_GROUP_FIELDS.get(dimension) or _EXTRA_GROUP_FIELDS.get(dimension)
     return (fields.get(field_name) or _UNSET_LABEL) if field_name else _UNSET_LABEL
 
 

@@ -68,6 +68,11 @@ _KIND_BY_PURCHASE = {
     stats.ALIEXPRESS_ORDER_TYPE: "marketplace",
     # Netflix's billed periods (app/importers/netflix.py): a subscription.
     stats.NETFLIX_PAYMENT_TYPE: "subscription",
+    # Uber (app/importers/uber.py): a ride, or a cancelled one's fee, and an
+    # Uber Eats order (its total, delivery and fees included).
+    stats.UBER_TRIP_TYPE: "ride",
+    stats.UBER_CANCELLATION_FEE_TYPE: "ride",
+    stats.UBER_EATS_ORDER_TYPE: "food_delivery",
 }
 # Reading/listening item type -> (tracker, kind of media).
 _READING_TRACKER = {
