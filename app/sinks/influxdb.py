@@ -105,17 +105,23 @@ def query(statement: str, database: Optional[str] = None) -> Dict:
     return payload
 
 
+def existing_databases() -> set:
+    """The databases the configured user sees: all of them for an admin, the
+    ones it holds a privilege on otherwise (InfluxDB 1.x)."""
+    payload = query("SHOW DATABASES")
+    return {
+        row[0] for result in payload.get("results") or [] for series in result.get("series") or []
+        for row in series.get("values") or []
+    }
+
+
 def create_missing_databases(names: List[str]) -> List[str]:
     """Create the databases that don't exist yet, with year-long shards:
     InfluxDB's default for a database kept forever is one shard per week,
     and Takeback's history spans years -- 600+ mostly tiny shards for the
     first push of a modest import, each costing memory and file handles for
     good. An existing database is left exactly as it is."""
-    payload = query("SHOW DATABASES")
-    existing = {
-        row[0] for result in payload.get("results") or [] for series in result.get("series") or []
-        for row in series.get("values") or []
-    }
+    existing = existing_databases()
     created = [name for name in names if name not in existing]
     for name in created:
         query(f'CREATE DATABASE "{name}" WITH SHARD DURATION {SHARD_DURATION}')
@@ -163,8 +169,17 @@ def push(db: Session, source: Optional[str] = None, rebuild: bool = False) -> Sy
         if not is_configured():
             raise SinkError("Envoi non configuré : TAKEBACK_INFLUXDB_URL.")
         databases = influx_export.databases()
+        missing: List[str] = []
         if settings.influxdb_create_databases:
             create_missing_databases(databases)
+        else:
+            # Without the right to create a database (a non-admin user), one a
+            # new release adds does not exist until an admin creates and
+            # grants it: its points are left out, the others still go.
+            existing = existing_databases()
+            missing = [name for name in databases if name not in existing]
+            databases = [name for name in databases if name in existing]
+        skipped: Counter = Counter()  # database -> points left out
         if source or rebuild:
             for database in databases:
                 drop(database, source)
@@ -185,6 +200,9 @@ def push(db: Session, source: Optional[str] = None, rebuild: bool = False) -> Sy
 
         buffers: Dict[str, List[str]] = defaultdict(list)
         for database, line in influx_export.export(db, [source] if source else None):
+            if database in missing:
+                skipped[database] += 1
+                continue
             buffer = buffers[database]
             buffer.append(line)
             if len(buffer) >= BATCH_LINES:
@@ -201,7 +219,10 @@ def push(db: Session, source: Optional[str] = None, rebuild: bool = False) -> Sy
             run.message += f" {number(expired)} plus anciens que la rétention de leur base, ignorés."
         for reason, dropped in refused.items():
             run.message += f" {number(dropped)} refusés ({reason})."
-        run.status = "error" if refused else "ok"
+        for database, points in sorted(skipped.items()):
+            run.message += (f" {number(points)} non envoyés : la base {database} n'existe pas ou n'est pas"
+                            f" accessible à cet utilisateur (à créer et autoriser par un administrateur).")
+        run.status = "error" if refused or skipped else "ok"
         run.stats_json = json.dumps(dict(written))
     except SinkError as exc:
         run.status, run.message = "error", str(exc)

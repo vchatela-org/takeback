@@ -319,6 +319,28 @@ def test_existing_databases_are_left_alone(db, influx):
     ]
 
 
+def test_a_database_not_created_yet_does_not_stop_the_others(db, influx, monkeypatch):
+    """A non-admin user (TAKEBACK_INFLUXDB_CREATE_DATABASES=false) cannot
+    create the database a new release adds: its points are left out and
+    said so, the other databases are still rebuilt and written."""
+    monkeypatch.setattr(settings, "influxdb_create_databases", False)
+    influx.databases.update({"DigitalStats", "MediaStats", "ShoppingStats"})  # no TravelStats yet
+    export = influx_export.export
+
+    def with_a_stay(session, sources=None, measurement=None):
+        yield from export(session, sources, measurement)
+        yield "TravelStats", "stay,source=booking nights=2i,stays=1i 1735689600"
+
+    monkeypatch.setattr(sink.influx_export, "export", with_a_stay)
+    run = sink.push(db, source=SOURCE)
+    assert not [q for _db, q in influx.queries if q.startswith("CREATE")]
+    assert {database for database, q in influx.queries if q.startswith("DROP")} == {
+        "DigitalStats", "MediaStats", "ShoppingStats"}
+    assert {database for database, _p, _body in influx.writes} == {"DigitalStats", "MediaStats", "ShoppingStats"}
+    assert run.status == "error" and "1 non envoyés : la base TravelStats" in run.message
+    assert run.message.startswith("13 points écrits")
+
+
 def test_full_rebuild_drops_only_takeback_series(db, influx):
     sink.push(db, rebuild=True)
     drops = {q for _db, q in influx.queries if q.startswith("DROP")}

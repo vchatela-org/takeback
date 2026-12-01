@@ -223,7 +223,7 @@ browser.
 | `TAKEBACK_INFLUXDB_AUTH_PASSWORD` | — | Its password (sent as a Basic header, never in the URL) |
 | `TAKEBACK_INFLUXDB_TZ` | `Europe/Paris` | Time zone of the `local_hour` / `local_weekday` fields |
 | `TAKEBACK_INFLUXDB_PUSH_HOUR` | `3` | Hour (UTC) of the daily full push |
-| `TAKEBACK_INFLUXDB_CREATE_DATABASES` | `true` | Create missing databases (year-long shards). `CREATE DATABASE` needs InfluxDB admin: with HTTP auth on, set this to `false` and create a new database as an admin first |
+| `TAKEBACK_INFLUXDB_CREATE_DATABASES` | `true` | Create missing databases (year-long shards). `CREATE DATABASE` needs InfluxDB admin: with HTTP auth on, set this to `false` and create a new database as an admin first. Until then, its points are left out (the push says so and ends in error) and the other databases are still written |
 
 ## REST API
 
