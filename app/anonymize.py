@@ -215,7 +215,17 @@ class Anonymizer:
         # had (a decimal amount can still land near 0, e.g. a small tax).
         floor = 1 if is_int else 0
         fake = random.uniform(floor, max(abs(num) * 2, floor + 1))
-        return str(max(int(fake), floor)) if is_int else f"{fake:.2f}"
+        if is_int:
+            return str(max(int(fake), floor))
+        text = f"{fake:.2f}"
+        # A nonzero amount must stay nonzero: a small draw used to print as
+        # "0.00", which reads as "nothing charged" to an importer that skips
+        # zero amounts -- Netflix's billing groups a charge by its gross
+        # amount, so its anonymized rows were classified differently at
+        # random. Keep the shape the real value had.
+        if num and text == "0.00":
+            text = "0.01"
+        return text
 
     def _pseudo_clock(self, value: str) -> str:
         """A duration written as a clock ("0:42:13", Netflix's time watched
