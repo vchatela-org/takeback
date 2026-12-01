@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.1](https://github.com/vchatela-org/takeback/compare/v1.9.0...v1.9.1) (2026-12-01)
+
+
+### Dependencies
+
+* bump lxml from 6.1.3 to 6.2.0 ([#80](https://github.com/vchatela-org/takeback/issues/80)) ([4ccd3cf](https://github.com/vchatela-org/takeback/commit/4ccd3cfdb6572bf95393f80b019d33258961c139))
+
 ## [1.9.0](https://github.com/vchatela-org/takeback/compare/v1.8.0...v1.9.0) (2026-11-29)
 
 
