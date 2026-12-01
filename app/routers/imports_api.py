@@ -83,6 +83,8 @@ def reanalyze_import(batch_id: int, background_tasks: BackgroundTasks, db: Sessi
     batch = crud.get_batch(db, batch_id)
     if not batch:
         raise HTTPException(status_code=404, detail="Import introuvable")
+    if batch.status in processing.IN_PROGRESS:
+        raise HTTPException(status_code=409, detail="Cet import est déjà en cours de traitement")
     extract_dir = batch_extract_dir(batch_id)
     if not extract_dir.exists() or not any(extract_dir.iterdir()):
         raise HTTPException(status_code=400, detail="Aucun fichier extrait à réanalyser pour cet import")

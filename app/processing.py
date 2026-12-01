@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import importers, anonymize, dedup, limits
-from app.database import SessionLocal, batch_extract_dir
+from app.database import SessionLocal, batch_extract_dir, batch_uploads
 from app.models import ImportBatch, ImportStatus, Item, MediaFile
 
 logger = logging.getLogger(__name__)
@@ -19,6 +19,10 @@ logger = logging.getLogger(__name__)
 # has changed what that platform holds (app/scheduler.py hooks the
 # InfluxDB refresh here). Never allowed to fail the import itself.
 on_platform_changed: List[Callable[[str], None]] = []
+
+
+# Statuses that mean a background task is (or was) working on the batch.
+IN_PROGRESS = (ImportStatus.pending, ImportStatus.extracting, ImportStatus.parsing)
 
 
 def notify_platform_changed(source: Optional[str]) -> None:
@@ -137,6 +141,71 @@ def reanalyze_import(batch_id: int) -> None:
             _notify_previous_platform(db, batch_id, previous_source)
         finally:
             db.close()
+
+
+def resume_import(batch_id: int) -> None:
+    """Start an interrupted import over from the zips it had received.
+
+    process_import deletes the uploaded zips only once it ends, so an import
+    cut off by a restart still has them on disk. Its extraction may be
+    partial and its items half written: both are dropped first, then the
+    zips go through the whole import again, as if just uploaded."""
+    upload_paths = batch_uploads(batch_id)
+    db = SessionLocal()
+    try:
+        batch = db.get(ImportBatch, batch_id)
+        if not batch or not upload_paths:
+            return
+        logger.info("Batch %s: resuming from %d uploaded file(s)", batch_id, len(upload_paths))
+        _clear_items(db, batch_id)
+        batch.item_count = 0
+        batch.error_message = None
+        db.commit()
+    finally:
+        db.close()
+    shutil.rmtree(batch_extract_dir(batch_id), ignore_errors=True)
+    process_import(batch_id, upload_paths)
+
+
+INTERRUPTED_RESUME = ("L'import a été interrompu par un redémarrage de l'application. "
+                      "Les archives reçues sont toujours là : vous pouvez le reprendre.")
+INTERRUPTED_REANALYZE = ("L'analyse a été interrompue par un redémarrage de l'application. "
+                         "Les fichiers extraits sont toujours là : vous pouvez la relancer.")
+INTERRUPTED_LOST = ("L'import a été interrompu par un redémarrage de l'application, avant d'avoir "
+                    "reçu ses fichiers : supprimez-le et relancez l'import.")
+
+
+def recover_interrupted_imports() -> int:
+    """Run once at startup, before any request: imports run in a background
+    task of this process, so none can be running yet. A batch still marked
+    pending, extracting or parsing was cut off by a restart (a redeploy, a
+    crash) and would otherwise show "en cours" and poll forever, with its
+    re-analysis hidden. It becomes an error saying how to pick it up again:
+    resume it from its zips when they are still there, re-analyze its
+    extracted files otherwise. Returns how many batches were recovered."""
+    db = SessionLocal()
+    try:
+        batches = db.query(ImportBatch).filter(ImportBatch.status.in_(IN_PROGRESS)).all()
+        for batch in batches:
+            extract_dir = batch_extract_dir(batch.id)
+            if batch_uploads(batch.id):
+                message = INTERRUPTED_RESUME
+            elif extract_dir.exists() and any(extract_dir.iterdir()):
+                message = INTERRUPTED_REANALYZE
+            else:
+                message = INTERRUPTED_LOST
+            logger.warning("Batch %s was left %s by a restart: marked interrupted", batch.id, batch.status.value)
+            batch.status = ImportStatus.error
+            batch.error_message = message
+        db.commit()
+        return len(batches)
+    except Exception:
+        # Never keep the app from starting over this.
+        logger.exception("Could not recover the imports interrupted by a restart")
+        db.rollback()
+        return 0
+    finally:
+        db.close()
 
 
 def _notify_previous_platform(db: Session, batch_id: int, previous_source: Optional[str]) -> None:
