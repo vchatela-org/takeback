@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.11.0](https://github.com/vchatela-org/takeback/compare/v1.10.0...v1.11.0) (2026-12-01)
+
+
+### Features
+
+* **booking:** import Booking.com's data export, Voyages tab with a world map ([#85](https://github.com/vchatela-org/takeback/issues/85)) ([f4ea9a8](https://github.com/vchatela-org/takeback/commit/f4ea9a8a2ed2b762ed49fce4e4a972c75f54b6bd))
+
+
+### Bug Fixes
+
+* **anonymize:** keep a nonzero amount from anonymizing to 0.00 ([#87](https://github.com/vchatela-org/takeback/issues/87)) ([8a15f2e](https://github.com/vchatela-org/takeback/commit/8a15f2e619d1ce7fcf95775d3a5c6d2415cd8104))
+
 ## [1.10.0](https://github.com/vchatela-org/takeback/compare/v1.9.1...v1.10.0) (2026-12-01)
 
 
