@@ -275,12 +275,13 @@ def test_push_one_platform_rebuilds_it_in_batches(db, influx, monkeypatch):
     assert run.status == "ok", run.message
     # Created with year-long shards, not one shard per week of history.
     assert [q for _db, q in influx.queries if q.startswith("CREATE")] == [
-        f'CREATE DATABASE "{name}" WITH SHARD DURATION 52w' for name in ("DigitalStats", "MediaStats", "ShoppingStats")
+        f'CREATE DATABASE "{name}" WITH SHARD DURATION 52w'
+        for name in ("DigitalStats", "MediaStats", "ShoppingStats", "TravelStats")
     ]
     drops = [(database, q) for database, q in influx.queries if q.startswith("DROP")]
     assert drops == [
         (database, f"DROP SERIES WHERE \"via\" = 'takeback' AND \"platform\" = '{SOURCE}'")
-        for database in ("DigitalStats", "MediaStats", "ShoppingStats")
+        for database in ("DigitalStats", "MediaStats", "ShoppingStats", "TravelStats")
     ]
     assert all(len(body) <= 2 and precision == "s" for _db, precision, body in influx.writes)
     written = {}
@@ -314,7 +315,30 @@ def test_existing_databases_are_left_alone(db, influx):
     sink.push(db, source=SOURCE)
     assert [q for _db, q in influx.queries if q.startswith("CREATE")] == [
         'CREATE DATABASE "ShoppingStats" WITH SHARD DURATION 52w',
+        'CREATE DATABASE "TravelStats" WITH SHARD DURATION 52w',
     ]
+
+
+def test_a_database_not_created_yet_does_not_stop_the_others(db, influx, monkeypatch):
+    """A non-admin user (TAKEBACK_INFLUXDB_CREATE_DATABASES=false) cannot
+    create the database a new release adds: its points are left out and
+    said so, the other databases are still rebuilt and written."""
+    monkeypatch.setattr(settings, "influxdb_create_databases", False)
+    influx.databases.update({"DigitalStats", "MediaStats", "ShoppingStats"})  # no TravelStats yet
+    export = influx_export.export
+
+    def with_a_stay(session, sources=None, measurement=None):
+        yield from export(session, sources, measurement)
+        yield "TravelStats", "stay,source=booking nights=2i,stays=1i 1735689600"
+
+    monkeypatch.setattr(sink.influx_export, "export", with_a_stay)
+    run = sink.push(db, source=SOURCE)
+    assert not [q for _db, q in influx.queries if q.startswith("CREATE")]
+    assert {database for database, q in influx.queries if q.startswith("DROP")} == {
+        "DigitalStats", "MediaStats", "ShoppingStats"}
+    assert {database for database, _p, _body in influx.writes} == {"DigitalStats", "MediaStats", "ShoppingStats"}
+    assert run.status == "error" and "1 non envoyés : la base TravelStats" in run.message
+    assert run.message.startswith("13 points écrits")
 
 
 def test_full_rebuild_drops_only_takeback_series(db, influx):

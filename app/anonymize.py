@@ -33,7 +33,7 @@ from typing import Any, Optional
 from faker import Faker
 
 from app.database import anonymized_artifact
-from app.importers import aliexpress, linkedin, netflix, uber, xlsx, zalando
+from app.importers import aliexpress, booking, linkedin, netflix, uber, xlsx, zalando
 
 # Field names (lowercased) whose string value is a person's name-like identity.
 NAME_KEYS = {
@@ -83,6 +83,10 @@ _MAX_REASONABLE_EPOCH_SECONDS = 9_000_000_000
 # drawn from Meta's fixed internal vocabulary, not user content, so unlike
 # "value"/"href" it must be preserved for the data to stay legible.
 PRESERVE_VALUE_KEYS = {"label"}
+# An object key that is an e-mail address (Booking's marketing data is keyed by
+# the account's address): object keys are otherwise never rewritten, so this
+# one would leave the address in the anonymized copy.
+_EMAIL_KEY_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
 
 # 1x1 transparent PNG used as a stand-in for every media file, so the archive
 # keeps its exact file layout without carrying any real photo/video/audio.
@@ -146,11 +150,15 @@ class PathAnonymizer:
 
 
 class Anonymizer:
-    def __init__(self, paths: PathAnonymizer, corrupt_encoding: bool = False):
+    def __init__(self, paths: PathAnonymizer, corrupt_encoding: bool = False, json_rule=None):
         self._faker = Faker("fr_FR")
         self._paths = paths
         self._map: dict[str, str] = {}
         self._corrupt_encoding = corrupt_encoding
+        # A platform's own rule for a JSON value, by its key (see
+        # _JSON_VALUE_RULES): (key, value) -> the value to write, or
+        # _GENERIC to leave it to walk()'s generic rules.
+        self._json_rule = json_rule
         # One offset for the whole export: real dates are shifted, not
         # scrambled, so relative ordering/duration between events survives.
         self._day_offset = timedelta(days=random.randint(30, 900) * random.choice([-1, 1]))
@@ -318,6 +326,12 @@ class Anonymizer:
             return f"{shifted.day} {_FR_MONTHS[shifted.month - 1]} {shifted.year}"
         return None
 
+    def _key(self, key: str) -> str:
+        """An object key, kept -- unless it is an e-mail address."""
+        if isinstance(key, str) and _EMAIL_KEY_RE.match(key):
+            return self._pseudo_contact("email", key)
+        return key
+
     def walk(self, key: str, value: Any) -> Any:
         if isinstance(value, dict):
             # Meta's generic nested-group wrapper pairs a "dict" (child
@@ -327,11 +341,16 @@ class Anonymizer:
             # own (a post/thread title) it stays subject to the normal rule.
             is_label_group = "dict" in value
             return {
-                k: (v if (k == "title" and is_label_group) else self.walk(k, v))
+                self._key(k): (v if (k == "title" and is_label_group) else self.walk(k, v))
                 for k, v in value.items()
             }
         if isinstance(value, list):
             return [self.walk(key, v) for v in value]
+
+        if self._json_rule is not None:
+            replaced = self._json_rule(self, key, value)
+            if replaced is not _GENERIC:
+                return replaced
 
         key_lower = key.lower()
 
@@ -506,6 +525,35 @@ def _uber_cell(anonymizer: Anonymizer, column: str, value: str) -> Optional[str]
 
 _CSV_CELL_RULES = {"netflix": _netflix_cell, "uber": _uber_cell}
 
+# Returned by a JSON value rule for a value it leaves to the generic rules.
+_GENERIC = object()
+
+
+def _booking_value(anonymizer: "Anonymizer", key: str, value: Any) -> Any:
+    """One value of Booking's report.json, by its key
+    (booking.anonymization_kind). A date is shifted like any timestamp,
+    Booking's vocabulary kept, a property, a city or an address replaced the
+    same way throughout -- so the anonymized copy still matches a
+    reservation to its trip and a review to its stay."""
+    kind = booking.anonymization_kind(key) if isinstance(key, str) else None
+    if kind is None or isinstance(value, (dict, list)):
+        return _GENERIC
+    if kind == "keep" or value is None or value == "" or isinstance(value, bool):
+        return value
+    if kind == "date":
+        return anonymizer._jitter_timestamp(value)
+    if kind == "enum":
+        if isinstance(value, str):
+            return value if booking.keeps_enum_value(value) else anonymizer._pseudo_text(value)
+        return value
+    if kind == "label" and isinstance(value, str):
+        return anonymizer._remember(
+            "label:" + value.strip().casefold(), lambda: anonymizer._faker.sentence(nb_words=3).rstrip("."))
+    return _GENERIC
+
+
+_JSON_VALUE_RULES = {"booking": _booking_value}
+
 
 _MONEY_NUMBER_RE = re.compile(r"\d[\d.,]*\d|\d")
 
@@ -632,7 +680,8 @@ def anonymize_export(root: Path, dest_zip: Path, source_key: Optional[str] = Non
     of a potentially very large, slow-to-regenerate archive."""
     corrupt_encoding = source_key in ("facebook", "instagram")
     paths = PathAnonymizer(Faker("fr_FR"))
-    anonymizer = Anonymizer(paths, corrupt_encoding=corrupt_encoding)
+    anonymizer = Anonymizer(paths, corrupt_encoding=corrupt_encoding,
+                            json_rule=_JSON_VALUE_RULES.get(source_key or ""))
     failures: list[str] = []
 
     with zipfile.ZipFile(dest_zip, "w", zipfile.ZIP_DEFLATED) as zf:

@@ -1,0 +1,326 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Voyages — {{ platform.label }}{% endblock %}
+
+{% set d = dashboard %}
+{% set panel = '/p/' ~ platform.key ~ '/panel' %}
+{% set stay_panel = '/p/' ~ platform.key ~ '/travel/panel' %}
+
+{# A ranked list of stays: entries [{label, key, stays, nights}], each
+   opening its stays in the side panel (`by`: what the travel panel selects
+   them by, see stats.TRAVEL_SELECTORS). #}
+{% macro stay_ranking(title, hint, entries, by, empty="Aucun.") -%}
+<div class="card chart-card h-100">
+  <div class="card-body">
+    <div class="chart-head">
+      <div>
+        <h2 class="chart-title">{{ title }}</h2>
+        <p class="chart-hint">{{ hint }}</p>
+      </div>
+    </div>
+    {% if entries %}
+    <ol class="rank-list">
+      {% set top_max = entries[0].nights if entries else 0 %}
+      {% for e in entries %}
+      <li>
+        <a class="rank-row" href="#"
+           data-drill-url="{{ url_with(request, stay_panel, by=by, value=e.key, granularity=None) }}"
+           data-drill-title="{{ e.label }}" data-drill-subtitle="{{ e.stays | num }} séjour(s), {{ e.nights | num }} nuit(s)">
+          <span class="rank-label" title="{{ e.label }}">{{ e.label }}</span>
+          <span class="num fw-semibold">{{ e.nights | num }} nuit{{ 's' if e.nights > 1 }}</span>
+          <span class="small text-muted">{{ e.stays | num }} séjour{{ 's' if e.stays > 1 }}</span>
+          <span></span>
+          <span class="rank-bar"><span style="width: {{ (e.nights / top_max * 100) if top_max else 0 }}%"></span></span>
+        </a>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="text-muted small mb-0">{{ empty }}</p>
+    {% endif %}
+  </div>
+</div>
+{%- endmacro %}
+
+{% block content %}
+{% include "platform/_header.html" %}
+
+{% call m.filter_bar(request, date_from, date_to, years, granularity, undated) %}{% endcall %}
+
+{% if d.total_stays == 0 %}
+<div class="card">
+  <div class="card-body empty-state">
+    <i class="bi bi-suitcase-lg"></i>
+    <p class="mt-2 mb-0">Aucun séjour sur cette période.</p>
+  </div>
+</div>
+{% else %}
+
+<div class="row row-cols-1 row-cols-sm-2 row-cols-xl-4 g-3 mb-4">
+  <div class="col">{% call m.kpi("Séjours", d.total_stays | num, icon="bi-building",
+                            tooltip="Les réservations d'hébergement confirmées. Les réservations annulées, ou où vous ne vous êtes pas présenté, sont comptées à part.") %}
+    {% if canceled_count %}
+    <a class="kpi-sub d-inline-block" href="#" data-drill-url="{{ url_with(request, stay_panel, canceled='true', granularity=None) }}"
+       data-drill-title="Réservations annulées" data-drill-subtitle="{{ canceled_count | num }} réservation(s)">{{ canceled_count | num }} annulé(s) en plus</a>
+    {% endif %}
+  {% endcall %}</div>
+  <div class="col">{{ m.kpi("Nuits", d.total_nights | num, icon="bi-moon-stars",
+                            sub=("≈ " ~ (avg_nights | num(1)) ~ " nuit(s) par séjour") if avg_nights else None) }}</div>
+  <div class="col">{{ m.kpi("Pays", d.countries | num, icon="bi-globe-europe-africa",
+                            sub=((d.cities | num) ~ " ville(s)") if d.cities else None,
+                            tooltip="Le pays d'un séjour vient des voyages de l'export (depuis 2017) ; les séjours plus anciens sont comptés mais pas placés.") }}</div>
+  <div class="col">{{ m.kpi("Voyages", d.trips | num, icon="bi-suitcase-lg",
+                            sub=("réservé " ~ (d.median_lead | num) ~ " jour(s) à l'avance (médiane)") if d.median_lead is not none else None,
+                            tooltip="Un voyage est une suite de séjours qui se suivent (moins d'un jour entre un départ et l'arrivée suivante).") }}</div>
+</div>
+
+<div class="card chart-card mb-4">
+  <div class="card-body">
+    <div class="chart-head">
+      <div>
+        <h2 class="chart-title">Où vous avez dormi</h2>
+        <p class="chart-hint">Nuits par pays{% if country_count %} ({{ country_count | num }} pays){% endif %}. Survolez un pays pour le détail, cliquez pour voir ses séjours.</p>
+      </div>
+      <div class="chart-tools">
+        {% set world_max = (world.values() | map(attribute='nights') | max) if world else 0 %}
+        <div class="heatmap-legend small text-muted" aria-hidden="true">
+          1 {% for v in [0.25, 0.45, 0.65, 0.85, 1] %}<span style="--v: {{ v }}"></span>{% endfor %} {{ world_max | num }} nuits
+        </div>
+        <div class="btn-group btn-group-sm" role="group" aria-label="Cadrage de la carte" id="worldZoom">
+          <input type="radio" class="btn-check" name="worldZoom" id="worldZoomAll" value="world" checked>
+          <label class="btn btn-outline-secondary" for="worldZoomAll">Monde</label>
+          <input type="radio" class="btn-check" name="worldZoom" id="worldZoomFit" value="fit">
+          <label class="btn btn-outline-secondary" for="worldZoomFit">Vos pays</label>
+        </div>
+      </div>
+    </div>
+    <div class="chart-box world-map" id="worldMap" aria-label="Carte du monde : nuits par pays"></div>
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-xl-7">
+    {{ m.chart_card("nightsChart", "Nuits", hint="Nuits par période (comptées au mois ou à l'année de l'arrivée). Cliquez sur une barre pour voir les séjours.", height=320, values_toggle=True, values_on=(granularity == 'year')) }}
+  </div>
+  <div class="col-xl-5">
+    {{ stay_ranking("Pays", "Par nombre de nuits. Cliquez pour voir les séjours.", countries, "country") }}
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-xl-6">
+    {{ stay_ranking("Villes", "Par nombre de nuits. Cliquez pour voir les séjours.", cities, "city") }}
+  </div>
+  <div class="col-xl-6">
+    {{ stay_ranking("Vos adresses fidèles", "Les établissements où vous avez séjourné plus d'une fois.", hotels, "hotel",
+                    empty="Aucun établissement réservé deux fois sur la période.") }}
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-xl-4">
+    {{ m.chart_card("leadChart", "Réservé combien de temps à l'avance", hint="Séjours, par délai entre la réservation et l'arrivée.", height=240) }}
+  </div>
+  <div class="col-xl-4">
+    {{ m.chart_card("lengthChart", "Durée des séjours", hint="Séjours, par nombre de nuits.", height=240) }}
+  </div>
+  <div class="col-xl-4">
+    {{ m.chart_card("seasonChart", "Saisons", hint="Nuits par mois de l'année, toutes années confondues.", height=240) }}
+  </div>
+</div>
+
+{% if trips %}
+<div class="card mb-4">
+  <div class="card-body">
+    <div class="chart-head">
+      <div>
+        <h2 class="chart-title">Vos voyages</h2>
+        <p class="chart-hint">Les plus récents. Cliquez sur un voyage pour voir ses séjours.</p>
+      </div>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm align-middle mb-0">
+        <thead>
+          <tr>
+            <th>Dates</th>
+            <th class="text-end">Nuits</th>
+            <th class="text-end">Séjours</th>
+            <th>Pays</th>
+            <th>Villes</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for t in trips %}
+          <tr role="button" tabindex="0"
+              data-drill-url="{{ url_with(request, stay_panel, by='trip', value=t.key, granularity=None, date_from=None, date_to=None) if t.key else url_with(request, stay_panel, date_from=t.start.strftime('%Y-%m-%d'), date_to=t.start.strftime('%Y-%m-%d'), granularity=None) }}"
+              data-drill-title="Voyage du {{ t.start | date_fr }}" data-drill-subtitle="{{ t.nights | num }} nuit(s)">
+            <td class="text-nowrap">{{ t.start | date_fr }} → {{ t.end | date_fr }}</td>
+            <td class="text-end num">{{ t.nights | num }}</td>
+            <td class="text-end num">{{ t.stays | num }}</td>
+            <td>{{ t.countries | join(", ") or "—" }}</td>
+            <td class="small text-muted">{{ t.cities | join(", ") or "—" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{% endif %}
+
+{% if search.total %}
+<div class="row g-3 mb-4">
+  <div class="col-xl-7">
+    {{ m.chart_card("searchChart", "Recherches",
+                    hint=(search.total | num) ~ " recherches" ~ ((", ≈ " ~ (searches_per_stay | num) ~ " par séjour réservé") if searches_per_stay else "") ~ ". Cliquez sur une barre pour les voir.",
+                    height=280) }}
+  </div>
+  <div class="col-xl-5">
+    <div class="card chart-card h-100">
+      <div class="card-body">
+        <div class="chart-head">
+          <div>
+            <h2 class="chart-title">Destinations les plus cherchées</h2>
+            <p class="chart-hint">{{ search.with_destination | num }} recherches nomment une destination. Cliquez pour les voir.</p>
+          </div>
+        </div>
+        <ol class="rank-list">
+          {% set top_max = search.top[0].searches if search.top else 0 %}
+          {% for e in search.top %}
+          <li>
+            <a class="rank-row" href="#"
+               data-drill-url="{{ url_with(request, panel, item_type=search_types, author=e.label, granularity=None) }}"
+               data-drill-title="{{ e.label }}" data-drill-subtitle="{{ e.searches | num }} recherche(s)">
+              <span class="rank-label" title="{{ e.label }}">{{ e.label }}</span>
+              <span class="num fw-semibold">{{ e.searches | num }}</span>
+              <span class="small text-muted">{{ e.last | date_fr if e.last else "" }}</span>
+              <span></span>
+              <span class="rank-bar"><span style="width: {{ (e.searches / top_max * 100) if top_max else 0 }}%"></span></span>
+            </a>
+          </li>
+          {% endfor %}
+        </ol>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{% if reviews or others %}
+<div class="row g-3 mb-4">
+  {% if reviews %}
+  <div class="{{ 'col-xl-8' if others else 'col-12' }}">
+    <div class="card h-100">
+      <div class="card-body">
+        <div class="chart-head">
+          <div>
+            <h2 class="chart-title">Vos avis</h2>
+            <p class="chart-hint">Les {{ reviews | length }} plus récents sur {{ review_count | num }}.
+              <a href="{{ url_with(request, '/browse', source=platform.key, item_type=review_types[0], granularity=None) }}">Tous les avis</a></p>
+          </div>
+        </div>
+        <div class="row row-cols-1 row-cols-md-2 g-3">
+          {% for item, f in reviews %}
+          <div class="col">
+            <a class="card review-card h-100 text-reset text-decoration-none" href="/items/{{ item.id }}">
+              <div class="card-body">
+                <div class="fw-semibold">{{ f.get("Titre") or f.get("Établissement") or item.title }}</div>
+                <div class="small text-muted">{{ [f.get("Établissement") if f.get("Titre") else None, f.get("Ville"), f.get("Pays")] | select | join(" · ") }}{% if item.timestamp %} · {{ item.timestamp | date_fr }}{% endif %}</div>
+                {% if f.get("Points positifs") %}<p class="review-pro">{{ f["Points positifs"] | truncate(220) }}</p>{% endif %}
+                {% if f.get("Points négatifs") %}<p class="review-con">{{ f["Points négatifs"] | truncate(220) }}</p>{% endif %}
+              </div>
+            </a>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+  {% if others %}
+  <div class="{{ 'col-xl-4' if reviews else 'col-12' }}">
+    <div class="card h-100">
+      <div class="card-body">
+        <div class="chart-head">
+          <div>
+            <h2 class="chart-title">Vols et voitures</h2>
+            <p class="chart-hint">Réservés sur Booking.com.</p>
+          </div>
+        </div>
+        <ul class="list-unstyled mb-0">
+          {% for item, f in others %}
+          <li class="mb-2">
+            <a href="/items/{{ item.id }}" class="text-reset">
+              <i class="bi {{ 'bi-airplane' if item.item_type == 'booking_flight' else 'bi-car-front' }} me-1 text-muted"></i>{{ item.title }}
+            </a>
+            <div class="small text-muted ms-4">
+              {% if item.item_type == 'booking_flight' %}{{ [f.get("Vol"), f.get("Départ le"), f.get("Classe")] | select | join(" · ") }}
+              {% else %}{{ [f.get("Du"), f.get("Durée")] | select | join(" · ") }}{% endif %}
+            </div>
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/chart.umd.min.js"></script>
+<script>
+(function () {
+  var data = {{ dashboard | tojson }};
+  var bands = {{ bands | tojson }};
+  var search = {{ {'labels': search.labels, 'ranges': search.ranges, 'series': search.series, 'total': search.total} | tojson }};
+  var world = {{ world | tojson }};
+  var source = {{ platform.key | tojson }};
+  var searchTypes = {{ search_types | tojson }};
+  var panel = '/p/' + source + '/panel';
+  var stayPanel = '/p/' + source + '/travel/panel';
+
+  function rangeDrill(payload, base, params, title) {
+    return function (index) {
+      var range = payload.ranges[index];
+      return {
+        url: TB.url(base, Object.assign({ date_from: range[0], date_to: range[1] }, params)),
+        title: title,
+        subtitle: payload.labels[index],
+      };
+    };
+  }
+
+  if (data.total_stays) {
+    TB.bar('nightsChart', { labels: data.labels, series: data.nights_series, kind: 'number',
+                            drill: rangeDrill(data, stayPanel, {}, 'Séjours') });
+    TB.bar('leadChart', { horizontal: true, labels: bands.lead.labels, series: bands.lead.series, kind: 'number' });
+    TB.bar('lengthChart', { horizontal: true, labels: bands.length.labels, series: bands.length.series, kind: 'number' });
+    TB.bar('seasonChart', { labels: data.season.labels, series: data.season.series, kind: 'number' });
+    TB.worldMap('worldMap', {
+      data: world,
+      metric: 'nights',
+      zoom: 'worldZoom',
+      tip: function (e) {
+        return e.label + ' : ' + TB.fmt(e.nights, 'number') + ' nuit' + (e.nights > 1 ? 's' : '') +
+               ', ' + TB.fmt(e.stays, 'number') + ' séjour' + (e.stays > 1 ? 's' : '');
+      },
+      drill: function (e) {
+        return {
+          url: TB.url(stayPanel, { by: 'country', value: e.key }),
+          title: e.label,
+          subtitle: TB.fmt(e.nights, 'number') + ' nuit(s)',
+        };
+      },
+    });
+  }
+  if (search.total) {
+    TB.bar('searchChart', { labels: search.labels, series: search.series, kind: 'number',
+                            drill: rangeDrill(search, panel, { item_type: searchTypes }, 'Recherches') });
+  }
+})();
+</script>
+{% endblock %}

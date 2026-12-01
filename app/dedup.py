@@ -92,6 +92,13 @@ VOLATILE_FIELDS = {
     "netflix_billing_event": ("Statut", "Prochaine facturation"),
     "netflix_device": ("Dernier visionnage", "Désactivé le"),
     "netflix_subscription": ("Fermé le", "Résiliation par l'abonné"),
+    # Booking.com: a booking can be cancelled after an export, a trip grows a
+    # stay, a review written later names the city, a property answers a
+    # request (app/importers/booking.py).
+    "booking_stay": ("Statut", "Annulée", "Annulé le", "Voyage", "Ville", "Adresse", "Conditions d'annulation",
+                     "Message à l'établissement", "Demande spéciale"),
+    # The stay a review is matched to, and its country, come from the stays.
+    "booking_review": ("Séjour", "Pays"),
 }
 # Item types dated by their latest occurrence rather than their creation (a
 # LinkedIn Learning course is dated by its last viewing): that date moves

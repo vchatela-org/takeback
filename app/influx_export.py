@@ -125,6 +125,8 @@ class Series:
     distinct: Dict[str, Callable[[ExportRow], Optional[str]]] = field(default_factory=dict)
     # Whether the rows need context/content/fields_json (not for counts).
     details: bool = True
+    # Which rows of its item types the series writes (None: all of them).
+    include: Optional[Callable[[ExportRow], bool]] = None
 
 
 def _reading_tags(row: ExportRow) -> Dict[str, Optional[str]]:
@@ -140,6 +142,25 @@ def _reading_fields(row: ExportRow) -> Dict[str, Any]:
         "pages": int(pages) if pages is not None else None,
         "title": row.title,
     }
+
+
+# A stay's purpose, as a tag: the importer's French label back to a stable word.
+_TRAVEL_PURPOSE = {"Loisirs": "leisure", "Affaires": "business"}
+
+
+def _stay_tags(row: ExportRow) -> Dict[str, Optional[str]]:
+    code = row.fields.get(stats.TRAVEL_COUNTRY_CODE_FIELD)
+    return {
+        "source": row.source,
+        "kind": "hotel",
+        "country": code.upper() if code else None,
+        "purpose": _TRAVEL_PURPOSE.get(row.fields.get(stats.TRAVEL_PURPOSE_FIELD) or ""),
+    }
+
+
+def _stay_fields(row: ExportRow) -> Dict[str, Any]:
+    guests = stats.extract_leading_number(row.fields.get(stats.TRAVEL_GUESTS_FIELD))
+    return {"nights": stats.stay_nights(row.fields), "stays": 1, "guests": int(guests) if guests else None}
 
 
 def _purchase_tags(row: ExportRow) -> Dict[str, Optional[str]]:
@@ -191,6 +212,15 @@ SERIES: List[Series] = [
         # A line without an order id is an order of its own, as on the
         # purchases page.
         distinct={"orders": lambda row: row.context or f"#{row.id}"},
+    ),
+    # Hotel stays (Booking.com), at their arrival date: nights, by country
+    # (an ISO code, never a city or a property) and purpose. A cancelled
+    # booking is not a stay.
+    Series(
+        database="TravelStats", measurement="stay", item_types=tuple(stats.TRAVEL_ITEM_TYPES),
+        tags=_stay_tags, fields=_stay_fields,
+        field_types={"nights": int, "stays": int, "guests": int},
+        include=lambda row: not stats.stay_canceled(row.fields),
     ),
 ]
 
@@ -284,6 +314,8 @@ def series_lines(db: Session, series: Series, sources: Optional[Sequence[str]] =
     local_fields: Dict[str, int] = {}
     for raw in crud.iter_export_rows(db, series.item_types, sources, details=series.details):
         row = ExportRow(raw)
+        if series.include is not None and not series.include(row):
+            continue
         second = row.timestamp.replace(microsecond=0)
         if second != current:
             if group:

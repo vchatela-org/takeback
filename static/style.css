@@ -1330,3 +1330,78 @@ a.career-row:focus-visible {
   border-radius: 3px;
   background: var(--slot);
 }
+
+/* World map (TB.worldMap): one hue, opacity carries the value, like the
+   heatmap; a country with no data is the neutral surface. Strokes keep
+   their width when the map zooms in on the countries visited. */
+.world-map {
+  position: relative;
+}
+
+.world-map svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.world-map path {
+  fill: var(--tb-surface-2);
+  stroke: var(--tb-surface);
+  stroke-width: 0.6;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.world-map .has-data {
+  fill: rgba(var(--tb-accent-rgb), var(--v, 0));
+  cursor: pointer;
+}
+
+.world-map .has-data:hover,
+.world-map .has-data:focus-visible {
+  stroke: var(--tb-ink);
+  stroke-width: 1.5;
+  outline: none;
+}
+
+.world-map circle.tiny {
+  display: none;
+}
+
+.world-map circle.tiny.has-data {
+  display: inline;
+  stroke: var(--tb-surface);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.map-tip {
+  position: absolute;
+  pointer-events: none;
+  z-index: 5;
+  padding: 0.3rem 0.55rem;
+  border-radius: 6px;
+  background: var(--tb-surface);
+  color: var(--tb-ink);
+  box-shadow: 0 0 0 1px var(--tb-hairline), 0 4px 14px rgba(0, 0, 0, 0.12);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+/* A review's two sides, as the guest wrote them */
+.review-card .review-pro,
+.review-card .review-con {
+  white-space: pre-line;
+  font-size: 0.875rem;
+  margin: 0.25rem 0 0;
+}
+
+.review-card .review-pro::before {
+  content: "+ ";
+  color: var(--tb-muted);
+}
+
+.review-card .review-con::before {
+  content: "− ";
+  color: var(--tb-muted);
+}
