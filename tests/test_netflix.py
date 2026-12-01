@@ -264,6 +264,18 @@ def test_anonymized_copy_keeps_its_shape_and_imports_the_same(export, tmp_path_f
     assert by_type(again, "netflix_subscription")[1].timestamp is not None  # "20250601" stays a date
 
 
+def test_a_nonzero_amount_never_anonymizes_to_zero(monkeypatch):
+    # A tiny random draw used to be written as "0.00", which the importer
+    # reads as "nothing charged" (_billed_period skips a gross of zero). For
+    # a billing charge written on several rows that made the anonymized copy
+    # classify them at random -- the 3 payments became 1 in CI. Keep the
+    # shape of the real value: nonzero stays nonzero, a real zero stays zero.
+    monkeypatch.setattr(anonymize.random, "uniform", lambda low, high: 0.0001)
+    anonymizer = anonymize.Anonymizer(anonymize.PathAnonymizer(anonymize.Faker("fr_FR")))
+    assert anonymizer._pseudo_amount("13.49") == "0.01"
+    assert anonymizer._pseudo_amount("0.00") == "0.00"
+
+
 @pytest.fixture(scope="module")
 def client(tmp_path_factory):
     from fastapi.testclient import TestClient
