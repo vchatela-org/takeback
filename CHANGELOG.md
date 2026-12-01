@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.10.0](https://github.com/vchatela-org/takeback/compare/v1.9.1...v1.10.0) (2026-12-01)
+
+
+### Features
+
+* **imports:** recover imports a restart cut off, resume them from th… ([#82](https://github.com/vchatela-org/takeback/issues/82)) ([912c8d6](https://github.com/vchatela-org/takeback/commit/912c8d62b96a59824a67a3334433878e99f724da))
+* **uber:** import Uber's data export, Courses tab and Uber purchases ([#81](https://github.com/vchatela-org/takeback/issues/81)) ([de37090](https://github.com/vchatela-org/takeback/commit/de37090e708a43d8755f59fab39ac025b57941fd))
+
 ## [1.9.1](https://github.com/vchatela-org/takeback/compare/v1.9.0...v1.9.1) (2026-12-01)
 
 
