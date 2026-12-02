@@ -2,7 +2,7 @@
 
 Import, parse and browse the "download your data" exports the platforms give
 you (Facebook, Instagram, Google Takeout, Amazon, LinkedIn, Seazon, Zalando,
-Reddit, AliExpress, Netflix, Uber, Booking.com, Airbnb, and more to come) — a single self-hosted app.
+Reddit, AliExpress, Netflix, Uber, Booking.com, Airbnb, Discord, and more to come) — a single self-hosted app.
 
 ## Scope
 
@@ -20,7 +20,7 @@ Where a new source goes:
 
 | The source is... | It goes... | Examples |
 |---|---|---|
-| a platform's whole "your data" archive: many categories, text, made to be browsed | into Takeback, as an import module | Meta, Google Takeout, Amazon (Kindle and Audible included), LinkedIn, Seazon, Zalando, Reddit, AliExpress, Netflix, Uber, Booking.com, Airbnb, the Spotify export |
+| a platform's whole "your data" archive: many categories, text, made to be browsed | into Takeback, as an import module | Meta, Google Takeout, Amazon (Kindle and Audible included), LinkedIn, Seazon, Zalando, Reddit, AliExpress, Netflix, Uber, Booking.com, Airbnb, Discord, the Spotify export |
 | measurements to plot or cross-reference, from the source's API and/or its export file | into a dedicated sync tool, which writes to InfluxDB | Renpho, Whoop, MyTherapy, MyFitnessPal, Audiobookshelf (see [Tributary](https://github.com/vchatela-org/tributary)) |
 | a tool that already has its own storage and interface | nowhere: it stays as it is | garmin-grafana, Tautulli, Your Spotify |
 
@@ -103,7 +103,7 @@ re-analysis can simply be run again.
 
 1. On the **Imports** page, drop the `.zip` archive downloaded from Amazon,
    Facebook, Instagram (JSON format), Google Takeout, LinkedIn, Seazon, Zalando,
-   Reddit, AliExpress, Netflix, Uber, Booking.com or Airbnb. For an export split across several zips (common for Facebook on
+   Reddit, AliExpress, Netflix, Uber, Booking.com, Airbnb or Discord. For an export split across several zips (common for Facebook on
    large accounts), select them all at once: each file is sent in its own
    request (rather than one multi-gigabyte bundle) via `/imports/start` →
    `/imports/{id}/upload-file` × N → `/imports/{id}/finalize`, so nothing
@@ -177,7 +177,20 @@ replaced, *except* a handful of technical fields the app itself needs to work:
 - **`.csv` files** → headers kept (structural), cells replaced; the "Notes:"
   preamble LinkedIn puts before the `Connections.csv` header is kept in its
   shape (the note itself replaced), so that the header stays a header;
-- **photos/videos/audio** → replaced by a minimal file.
+- **photos/videos/audio** → replaced by a minimal file;
+- **event logs** (a JSON object per line under a `.json` name: Discord's
+  `Activity` telemetry runs to gigabytes) → rewritten line by line and cut to a
+  sample: the first 5,000 lines, plus the first 10 of every `event_type`, so a
+  rare event is still there; the warnings say how many lines were kept;
+- **any other `.json` or `.csv` over 128 MB** → emptied with a warning rather
+  than read into memory.
+
+Some platforms get rules of their own on top, so the copy still imports the
+same way. Discord's: its ids are replaced by other ids, the same ones in values,
+index keys and folder names (`Messages/c<id>/`), so a message still finds its
+channel and server; dates are shifted in their own format; its vocabulary
+(event and channel types, platforms, locales), counts written as text and empty
+values are kept; channel, server and game names are replaced consistently.
 
 The result is downloadable (`GET /imports/{id}/anonymize/download`) and can be
 shared (support, development, an AI assistant) without exposing your real data.
@@ -190,7 +203,8 @@ and skipped rather than failing the whole job — on a very large export,
 re-running the entire job for one offending file would be costly. If the job
 fails anyway, or if files were skipped, the detail (the real error message / the
 list of files concerned) is shown directly on the import's page, not only logged
-server-side.
+server-side. An anonymisation cut off by a restart shows as an error at the
+next start, ready to run again, instead of "in progress" forever.
 
 ## Hiding the screen while sharing it
 

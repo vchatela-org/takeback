@@ -89,6 +89,7 @@ CATALOGS: Dict[str, Dict[str, str]] = {
         "view.music": "Musique",
         "view.rides": "Courses",
         "view.travel": "Voyages",
+        "view.gaming": "Jeux & vocal",
 
         # Where to ask a platform for your export, shown on its page.
         "export.amazon": "Compte › Paramètres de confidentialité › Demander vos données",
@@ -99,6 +100,7 @@ CATALOGS: Dict[str, Dict[str, str]] = {
         "export.zalando": "Mon compte › Mes données › Télécharger mes données",
         "export.booking": "Mon compte › Paramètres de confidentialité › Demander vos données",
         "export.airbnb": "Compte › Confidentialité › Demander vos données personnelles",
+        "export.discord": "Paramètres › Données et confidentialité › Demander toutes mes données",
     },
     "en": {
         "a11y.close": "Close",
@@ -133,6 +135,7 @@ CATALOGS: Dict[str, Dict[str, str]] = {
         "view.music": "Music",
         "view.rides": "Rides",
         "view.travel": "Travel",
+        "view.gaming": "Games & voice",
 
         "export.amazon": "Account › Privacy settings › Request your data",
         "export.facebook": "Accounts Center › Download your information (JSON format)",
@@ -142,6 +145,7 @@ CATALOGS: Dict[str, Dict[str, str]] = {
         "export.zalando": "My account › My data › Download my data",
         "export.booking": "My account › Privacy settings › Request your data",
         "export.airbnb": "Account › Privacy › Request your personal data",
+        "export.discord": "Settings › Data & Privacy › Request all of my data",
     },
 }
 
@@ -235,6 +239,17 @@ TYPE_LABELS: Dict[str, Dict[str, str]] = {
         "airbnb_wishlist_item": "Saved to a list",
         "airbnb_support_email": "Support e-mail",
         "airbnb_account": "Account",
+        # Discord.
+        "discord_account": "Account",
+        "discord_linked_account": "Linked account",
+        "discord_server": "Server",
+        "discord_game": "Game",
+        "discord_voice": "Voice session",
+        "discord_app_opened": "App opened",
+        "discord_reaction": "Reaction",
+        "discord_command": "Bot command",
+        "discord_stream": "Screen or camera share",
+        "discord_login": "Login",
         # Reddit.
         "announcement": "Announcement",
         "post_vote": "Post vote",

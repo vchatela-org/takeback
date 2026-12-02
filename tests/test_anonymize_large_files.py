@@ -22,12 +22,15 @@ def _zip_text(dest, name):
 
 def test_json_lines_are_rewritten_line_by_line_and_cut_to_a_sample(tmp_path, monkeypatch):
     monkeypatch.setattr(anonymize, "MAX_JSON_LINES", 3)
+    monkeypatch.setattr(anonymize, "MAX_JSON_LINES_PER_EVENT_TYPE", 2)
     root = tmp_path / "export"
     events = root / "Activité" / "analytics"
     events.mkdir(parents=True)
+    # Nine of a common event, then a rare one: past the first lines, only an
+    # event type not seen enough yet still gets in.
     lines = [
-        json.dumps({"event_type": "app_opened", "username": "Le Vrai Pseudo", "timestamp": "2025-03-01T10:00:00Z"})
-        for _ in range(10)
+        json.dumps({"event_type": event_type, "username": "Le Vrai Pseudo", "timestamp": "2025-03-01T10:00:00Z"})
+        for event_type in ["app_opened"] * 9 + ["join_voice_channel"]
     ]
     (events / "events-2025-00000-of-00001.json").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -35,12 +38,12 @@ def test_json_lines_are_rewritten_line_by_line_and_cut_to_a_sample(tmp_path, mon
     failures = anonymize.anonymize_export(root, dest)
 
     out = _zip_text(dest, "Activité/analytics/events-2025-00000-of-00001.json").splitlines()
-    assert len(out) == 3
+    assert len(out) == 4
     records = [json.loads(line) for line in out]
     assert all("Le Vrai Pseudo" not in line for line in out)
     # Keys are kept, so the copy still has the export's shape.
     assert all(set(r) == {"event_type", "username", "timestamp"} for r in records)
-    assert failures == ["Activité/analytics/events-2025-00000-of-00001.json: 3 premières lignes gardées sur 10"]
+    assert failures == ["Activité/analytics/events-2025-00000-of-00001.json: 4 lignes gardées sur 10"]
 
 
 def test_a_regular_json_document_is_not_mistaken_for_json_lines(tmp_path):

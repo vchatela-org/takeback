@@ -54,6 +54,10 @@ class BaseImporter(ABC):
     # author. Without one the owner is guessed from who wrote in the most
     # conversations (crud.get_me_candidate), which needs them to have written.
     owner_item_type: Optional[str] = None
+    # An export holding only the messages its owner sent (Discord's): the
+    # Messagerie tab then leaves out what needs received ones -- contacts,
+    # reply delays, telling a group from a private conversation by who wrote.
+    sent_messages_only: bool = False
 
     @abstractmethod
     def detect(self, root: Path) -> bool:

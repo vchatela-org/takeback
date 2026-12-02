@@ -8,12 +8,14 @@
 {% include "platform/_header.html" %}
 
 {% call m.filter_bar(request, date_from, date_to, years, granularity, undated) %}
+  {% if not sent_only %}
   <select name="threads" class="form-select form-select-sm" aria-label="Conversations" data-auto-submit>
     <option value="">Toutes les conversations</option>
     {% for key, label in thread_kinds.items() %}
     <option value="{{ key }}" {% if thread_kind == key %}selected{% endif %}>{{ label }}</option>
     {% endfor %}
   </select>
+  {% endif %}
 {% endcall %}
 
 {% if d.total_sent + d.total_received == 0 %}
@@ -25,6 +27,18 @@
 </div>
 {% else %}
 
+{% if sent_only %}
+<div class="alert alert-info small">
+  <i class="bi bi-info-circle me-1"></i>L'export de {{ platform.label }} ne contient que les messages que vous avez envoyés :
+  ni les messages reçus, ni donc les délais de réponse.
+</div>
+<div class="row row-cols-1 row-cols-sm-2 g-3 mb-4">
+  <div class="col">{{ m.kpi("Messages envoyés", d.total_sent | num, icon="bi-chat-square-text") }}</div>
+  <div class="col">{{ m.kpi("Conversations", d.total_threads | num,
+                            sub=(d.new_threads | num) ~ " nouvelle(s)", icon="bi-chat-dots",
+                            tooltip="Conversations avec au moins un de vos messages sur la période. Nouvelle : votre premier message y tombe dans la période.") }}</div>
+</div>
+{% else %}
 <div class="row row-cols-1 row-cols-sm-2 row-cols-xl-4 g-3 mb-4">
   <div class="col">{{ m.kpi("Messages", (d.total_sent + d.total_received) | num,
                             sub=(d.total_sent | num) ~ " envoyés · " ~ (d.total_received | num) ~ " reçus", icon="bi-chat-square-text",
@@ -37,9 +51,10 @@
                             sub="médian · vos contacts : " ~ reply_median_received, icon="bi-reply",
                             tooltip="Temps entre le dernier message d'un contact et votre réponse dans la même conversation (médiane). Seules les réponses dans les " ~ reply_window_hours ~ " h comptent : au-delà, la conversation reprend plutôt qu'on y répond.") }}</div>
 </div>
+{% endif %}
 
 <div class="mb-4">
-  {{ m.chart_card("messagesChart", "Messages envoyés et reçus",
+  {{ m.chart_card("messagesChart", "Messages envoyés" if sent_only else "Messages envoyés et reçus",
                   hint="Cliquez sur une barre pour voir les conversations de la période, puis leurs messages.", height=320, values_toggle=True) }}
 </div>
 
@@ -58,6 +73,7 @@
 </div>
 
 <div class="row g-3 mb-4">
+  {% if not sent_only %}
   <div class="col-xxl-4">
     {% if d.reply_counts.sent or d.reply_counts.received %}
     {{ m.chart_card("replyChart", "Délai de réponse",
@@ -73,7 +89,8 @@
     </div>
     {% endif %}
   </div>
-  <div class="col-xxl-8">
+  {% endif %}
+  <div class="{{ 'col-12' if sent_only else 'col-xxl-8' }}">
     {% if me %}
     {{ m.heatmap_card(request, "Quand vous écrivez",
                       "Messages envoyés par jour de la semaine et heure. Cliquez sur une case pour les voir.",

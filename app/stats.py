@@ -1086,6 +1086,107 @@ def build_ride_ranking(rows: List[DashboardRow], by: str, limit: Optional[int] =
 
 
 # ────────────────────────────────────────────────
+# Gaming & voice (Discord): the games it saw running, the time in voice
+# channels and calls, the app openings, reactions and bot commands
+# ────────────────────────────────────────────────
+
+GAME_ITEM_TYPES = ["discord_game"]
+VOICE_ITEM_TYPES = ["discord_voice"]
+STREAM_ITEM_TYPES = ["discord_stream"]
+APP_OPEN_ITEM_TYPES = ["discord_app_opened"]
+REACTION_ITEM_TYPES = ["discord_reaction"]
+BOT_COMMAND_ITEM_TYPES = ["discord_command"]
+GAMING_VIEW_TYPES = GAME_ITEM_TYPES + VOICE_ITEM_TYPES
+GAME_MINUTES_FIELD = "Temps de jeu (min)"
+VOICE_MINUTES_FIELD = "Durée (min)"
+VOICE_KIND_FIELD = "Type"
+VOICE_CALL = "Appel privé"
+
+
+def _number(value) -> float:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    if isinstance(value, str):
+        return extract_leading_number(value) or 0.0
+    return 0.0
+
+
+def build_game_ranking(rows: List[DashboardRow]) -> List[Dict]:
+    """The games, most played first: [{label, minutes, last, first}]. A
+    game's time is Discord's running total, not split by period: its item
+    is dated by the last session, which is all the period filter can use."""
+    games = []
+    for _id, ts, _item_type, _context, content, fields_json in rows:
+        fields = _fields(fields_json)
+        games.append({
+            "label": content or "?", "minutes": _number(fields.get(GAME_MINUTES_FIELD)),
+            "last": ts, "first": fields.get("Première partie"),
+        })
+    return sorted(games, key=lambda g: (-g["minutes"], g["label"].casefold()))
+
+
+def build_voice_dashboard(rows: List[DashboardRow], granularity: str) -> Dict:
+    """Hours in voice per bucket, split between server channels and private
+    calls, plus totals."""
+    bucket_set = set()
+    per_kind: Dict[str, Dict[datetime, float]] = {"Salon vocal": {}, VOICE_CALL: {}}
+    total = calls = 0.0
+    for _id, ts, _item_type, _context, _content, fields_json in rows:
+        fields = _fields(fields_json)
+        minutes = _number(fields.get(VOICE_MINUTES_FIELD))
+        kind = VOICE_CALL if fields.get(VOICE_KIND_FIELD) == VOICE_CALL else "Salon vocal"
+        total += minutes
+        calls += minutes if kind == VOICE_CALL else 0
+        if ts is None:
+            continue
+        bucket = _bucket_key(ts, granularity)
+        bucket_set.add(bucket)
+        per_kind[kind][bucket] = per_kind[kind].get(bucket, 0.0) + minutes
+    buckets, axis = _axis(bucket_set, granularity)
+    axis.update({
+        "series": [
+            {"label": label, "slot": slot, "keys": VOICE_ITEM_TYPES,
+             "data": [round(per_kind[kind].get(b, 0.0) / 60, 1) for b in buckets]}
+            for slot, (kind, label) in enumerate((("Salon vocal", "Salons vocaux"), (VOICE_CALL, "Appels privés")))
+        ],
+        "total_minutes": total,
+        "call_minutes": calls,
+        "sessions": len(rows),
+    })
+    return axis
+
+
+def build_voice_ranking(rows: List[DashboardRow], limit: Optional[int] = 15) -> List[Dict]:
+    """Where the voice time went -- a server channel or a conversation:
+    [{label, minutes, sessions, last}], most time first."""
+    totals: Dict[str, Dict] = {}
+    for _id, ts, _item_type, context, _content, fields_json in rows:
+        if not context:
+            continue
+        entry = totals.setdefault(context, {"label": context, "minutes": 0.0, "sessions": 0, "last": None})
+        entry["minutes"] += _number(_fields(fields_json).get(VOICE_MINUTES_FIELD))
+        entry["sessions"] += 1
+        entry["last"] = _latest(entry["last"], ts)
+    ranked = sorted(totals.values(), key=lambda e: (-e["minutes"], e["label"].casefold()))
+    return ranked[:limit] if limit else ranked
+
+
+def build_count_ranking(rows: List[DashboardRow], key, limit: Optional[int] = 10) -> List[Dict]:
+    """Rows counted by `key(row, fields)` -- an emoji, a command, a device:
+    [{label, count, last}], most frequent first."""
+    totals: Dict[str, Dict] = {}
+    for row in rows:
+        label = key(row, _fields(row[5]))
+        if not label:
+            continue
+        entry = totals.setdefault(label, {"label": label, "count": 0, "last": None})
+        entry["count"] += 1
+        entry["last"] = _latest(entry["last"], row[1])
+    ranked = sorted(totals.values(), key=lambda e: (-e["count"], str(e["label"]).casefold()))
+    return ranked[:limit] if limit else ranked
+
+
+# ────────────────────────────────────────────────
 # Travel (Booking.com, Airbnb): where you stayed, how long, how far ahead
 # you booked, and what you searched for. A platform's page reads only its
 # own types (one source per page).
