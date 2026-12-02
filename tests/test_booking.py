@@ -271,6 +271,32 @@ def test_travel_stats(items):
                                                          "last": datetime(2025, 2, 2)}
 
 
+def test_one_line_per_room_is_one_stay(tmp_path_factory):
+    """Booking writes a reservation once per room, "Number of guests" the
+    room's: three single rooms, one kept two nights longer, are one stay of
+    five nights for three guests -- not three stays of nine nights."""
+    report = json.loads(json.dumps(REPORT))
+    lines = report["RESERVATION_SERVICE"]["data"]
+    single = {"Number of guests": 1, "Room name": "Single Room", "Guest name": ""}
+    lines[4].update(single, **{"Checkout date": "2025-09-06", "Number of nights": 5})
+    for _ in range(2):
+        lines.insert(5, dict(lines[4], **{"Checkout date": "2025-09-04", "Number of nights": 3}))
+    root = write_export(tmp_path_factory.mktemp("export"), report)
+    stays = by_type(list(booking.BookingImporter().parse(root)), "booking_stay")
+    assert len(stays) == 6
+    hotel = stay(stays, "Hôtel Exemple", 1, month=9)
+    assert (hotel.fields["Nuits"], hotel.fields["Voyageurs"], hotel.fields["Chambres"]) == ("5", "3", "3")
+    assert hotel.fields["Départ"] == "06/09/2025" and hotel.fields["Chambre"] == "Single Room"
+    assert "Chambres" not in stay(stays, "Casa Prova", 10).fields  # one room: said nowhere
+    kept, _ = stats.split_stays(_rows(stays))
+    d = stats.build_travel_dashboard(kept, "year")
+    assert (d["total_stays"], d["total_nights"]) == (5, 13)
+    assert d["guest_nights"] == 2 * 8 + 3 * 5 and d["avg_guests"] == 2.2
+    (september,) = [t for t in stats.build_trips(kept) if t["start"].month == 9]
+    assert (september["guests"], september["rooms"], september["nights"]) == (3, 3, 5)
+    assert stats.build_travel_ranking(kept, "hotel")[0]["guest_nights"] == 2 * 1 + 3 * 5
+
+
 def test_a_booking_cancelled_since_the_last_export_is_not_counted_twice(tmp_path_factory):
     def signatures(report):
         root = write_export(tmp_path_factory.mktemp("export"), report)

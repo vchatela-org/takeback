@@ -13,7 +13,7 @@ What is read, and what is not:
 
 | Service › topic | Becomes |
 |---|---|
-| `RESERVATION_SERVICE` › User reservations | `booking_stay` (a stay booked; one cancelled, or not shown up at, says so under "Annulée") |
+| `RESERVATION_SERVICE` › User reservations | `booking_stay` (a stay booked, its rooms -- one line each -- together; one cancelled, or not shown up at, says so under "Annulée") |
 | `TRIPS_POWERHOUSE` › Trips | nothing of its own: a stay's country, city, address and cancellation terms |
 | `REVIEWS` › Property reviews | `booking_review` |
 | `REVIEWS` › Property photos | `booking_review_photo` (with its picture, from `REVIEWS/`) |
@@ -78,6 +78,7 @@ COUNTRY_CODE_FIELD = "Code pays"
 CITY_FIELD = "Ville"
 NIGHTS_FIELD = "Nuits"
 GUESTS_FIELD = "Voyageurs"
+ROOMS_FIELD = "Chambres"
 LEAD_FIELD = "Réservé à l'avance"
 PURPOSE_FIELD = "Motif"
 CANCELED_FIELD = "Annulée"
@@ -307,6 +308,29 @@ def _key(name: Any) -> str:
     return (name if isinstance(name, str) else "").strip().casefold()
 
 
+ROOMS_KEY = "Number of rooms"  # set by _merge_room, not Booking's
+
+
+def _merge_room(stay: Dict, line: Dict) -> None:
+    """Fold another room's line of a stay into the stay: its guests add up,
+    the stay lasts until the last room is left, and every room is named."""
+    stay[ROOMS_KEY] = stay.get(ROOMS_KEY, 1) + 1
+    guests = [g for g in (_number(stay.get("Number of guests")), _number(line.get("Number of guests"))) if g]
+    if guests:
+        stay["Number of guests"] = int(sum(guests))
+    nights = [n for n in (_number(stay.get("Number of nights")), _number(line.get("Number of nights")))
+              if n is not None]
+    if nights:
+        stay["Number of nights"] = int(max(nights))
+    checkouts = [d for d in (parse_day(stay.get("Checkout date")), parse_day(line.get("Checkout date"))) if d]
+    if checkouts:
+        stay["Checkout date"] = max(checkouts).isoformat()
+    rooms = [r for r in str(stay.get("Room name") or "").split(" ; ") if r]
+    room = _text(line.get("Room name"))
+    if room and room not in rooms:
+        stay["Room name"] = " ; ".join(rooms + [room])
+
+
 # ────────────────────────────────────────────────
 # The importer
 # ────────────────────────────────────────────────
@@ -380,15 +404,28 @@ class BookingImporter(BaseImporter):
 
     def _stays(self, report: Dict, cities: Dict[str, Optional[str]]) -> Iterator[NormalizedItem]:
         trips = self._trip_reservations(report)
-        rows = []
+        # Booking writes a reservation once per room ("Number of guests" the
+        # room's): the lines of one stay -- same property, same arrival, same
+        # state -- are one stay, or its stays and nights would count once a
+        # room. A room can be left earlier than the others (one stays 4
+        # nights, two 2): the stay lasts as long as the longest.
+        stays: Dict[Tuple, Dict] = {}
         for reservation in records(topic(report, "RESERVATION_SERVICE")):
             if "Hotel name" not in reservation and "Checkin date" not in reservation:
                 continue  # the flight booking: its flights are read from FLIGHTS
-            checkin, checkout = parse_day(reservation.get("Checkin date")), parse_day(reservation.get("Checkout date"))
+            checkin = parse_day(reservation.get("Checkin date"))
             if checkin is None:
                 continue
+            canceled, _status = stay_state(reservation)
+            same = (_key(reservation.get("Hotel name")), checkin, canceled)
+            if same in stays:
+                _merge_room(stays[same], reservation)
+            else:
+                stays[same] = dict(reservation)
+        rows = []
+        for (_name, checkin, _canceled), reservation in stays.items():
             canceled, status = stay_state(reservation)
-            rows.append((checkin, checkout, canceled, status, reservation))
+            rows.append((checkin, parse_day(reservation.get("Checkout date")), canceled, status, reservation))
         rows.sort(key=lambda r: (r[0], r[1] or r[0]))
 
         # Trips: runs of stays one after the other (see the module docstring).
@@ -429,6 +466,7 @@ class BookingImporter(BaseImporter):
         if nights is None and checkout:
             nights = (checkout - checkin).days
         guests = _number(reservation.get("Number of guests"))
+        rooms = _number(reservation.get(ROOMS_KEY)) or 1
         created = parse_datetime(reservation.get("Created"))
         lead = (checkin - created.date()).days if created and created.date() <= checkin else None
         country = countries.name(code) if code else None
@@ -442,6 +480,9 @@ class BookingImporter(BaseImporter):
             "Départ": _day_label(checkout),
             NIGHTS_FIELD: str(int(nights)) if nights is not None and nights >= 0 else None,
             GUESTS_FIELD: str(int(guests)) if guests and guests > 0 else None,
+            # Only past one room: a stay of one keeps the fields it had before
+            # rooms were counted, so importing again does not count it twice.
+            ROOMS_FIELD: str(int(rooms)) if rooms > 1 else None,
             "Chambre": _text(reservation.get("Room name")),
             PURPOSE_FIELD: _humanize(_word(reservation.get("Travel purpose")), _PURPOSES),
             "Statut": status,

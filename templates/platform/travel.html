@@ -64,8 +64,13 @@
        data-drill-title="Réservations annulées" data-drill-subtitle="{{ canceled_count | num }} réservation(s)">{{ canceled_count | num }} annulé(s) en plus</a>
     {% endif %}
   {% endcall %}</div>
-  <div class="col">{{ m.kpi("Nuits", d.total_nights | num, icon="bi-moon-stars",
-                            sub=("≈ " ~ (avg_nights | num(1)) ~ " nuit(s) par séjour") if avg_nights else None) }}</div>
+  <div class="col">{% call m.kpi("Nuits", d.total_nights | num, icon="bi-moon-stars",
+                            sub=("≈ " ~ (avg_nights | num(1)) ~ " nuit(s) par séjour") if avg_nights else None,
+                            tooltip="Les nuits de chaque séjour, une fois quel que soit le nombre de chambres ou de voyageurs. Les nuitées comptent une nuit par voyageur.") %}
+    {% if d.guest_nights %}
+    <div class="kpi-sub">{{ d.guest_nights | num }} nuitée(s){% if d.avg_guests %}, ≈ {{ d.avg_guests | num(1) }} voyageur(s) par séjour{% endif %}</div>
+    {% endif %}
+  {% endcall %}</div>
   <div class="col">{{ m.kpi("Pays", d.countries | num, icon="bi-globe-europe-africa",
                             sub=((d.cities | num) ~ " ville(s)") if d.cities else None,
                             tooltip="Le pays d'un séjour vient des voyages de l'export (depuis 2017) ; les séjours plus anciens sont comptés mais pas placés.") }}</div>
@@ -145,6 +150,8 @@
             <th>Dates</th>
             <th class="text-end">Nuits</th>
             <th class="text-end">Séjours</th>
+            <th class="text-end">Voyageurs</th>
+            <th class="text-end">Chambres</th>
             <th>Pays</th>
             <th>Villes</th>
           </tr>
@@ -153,10 +160,12 @@
           {% for t in trips %}
           <tr role="button" tabindex="0"
               data-drill-url="{{ url_with(request, stay_panel, by='trip', value=t.key, granularity=None, date_from=None, date_to=None) if t.key else url_with(request, stay_panel, date_from=t.start.strftime('%Y-%m-%d'), date_to=t.start.strftime('%Y-%m-%d'), granularity=None) }}"
-              data-drill-title="Voyage du {{ t.start | date_fr }}" data-drill-subtitle="{{ t.nights | num }} nuit(s)">
+              data-drill-title="Voyage du {{ t.start | date_fr }}" data-drill-subtitle="{{ t.nights | num }} nuit(s){% if t.guests %}, {{ t.guests | num }} voyageur(s){% endif %}{% if t.rooms > 1 %}, {{ t.rooms | num }} chambres{% endif %}">
             <td class="text-nowrap">{{ t.start | date_fr }} → {{ t.end | date_fr }}</td>
             <td class="text-end num">{{ t.nights | num }}</td>
             <td class="text-end num">{{ t.stays | num }}</td>
+            <td class="text-end num">{{ (t.guests | num) if t.guests else "—" }}</td>
+            <td class="text-end num">{{ t.rooms | num }}</td>
             <td>{{ t.countries | join(", ") or "—" }}</td>
             <td class="small text-muted">{{ t.cities | join(", ") or "—" }}</td>
           </tr>

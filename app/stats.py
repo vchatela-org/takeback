@@ -1098,6 +1098,7 @@ TRAVEL_HOTEL_FIELD = "Établissement"
 TRAVEL_LEAD_FIELD = "Réservé à l'avance"
 TRAVEL_PURPOSE_FIELD = "Motif"
 TRAVEL_GUESTS_FIELD = "Voyageurs"
+TRAVEL_ROOMS_FIELD = "Chambres"
 # A cancelled booking (or one not shown up at) is a stay with this field: it
 # keeps its type so a later export, where it got cancelled, replaces it.
 TRAVEL_CANCELED_FIELD = "Annulée"
@@ -1121,6 +1122,15 @@ _LENGTH_BANDS = [("1 nuit", 1), ("2 nuits", 2), ("3–4 nuits", 4), ("5–7 nuit
 
 def stay_nights(fields: Dict) -> int:
     return int(extract_leading_number(fields.get(TRAVEL_NIGHTS_FIELD)) or 0)
+
+
+def stay_guests(fields: Dict) -> int:
+    return int(extract_leading_number(fields.get(TRAVEL_GUESTS_FIELD)) or 0)
+
+
+def stay_rooms(fields: Dict) -> int:
+    """A stay's rooms: one unless the stay says more."""
+    return int(extract_leading_number(fields.get(TRAVEL_ROOMS_FIELD)) or 1)
 
 
 def stay_lead_days(fields: Dict) -> Optional[int]:
@@ -1155,6 +1165,8 @@ def build_travel_dashboard(rows: List[DashboardRow], granularity: str) -> Dict:
     nights: Dict[datetime, int] = {}
     stays: Dict[datetime, int] = {}
     total_nights = 0
+    guest_nights = 0
+    guests: List[int] = []
     codes, cities, trips = set(), set(), set()
     leads: List[int] = []
     purposes: Counter = Counter()
@@ -1163,6 +1175,10 @@ def build_travel_dashboard(rows: List[DashboardRow], granularity: str) -> Dict:
         fields = _fields(fields_json)
         n = stay_nights(fields)
         total_nights += n
+        people = stay_guests(fields)
+        if people:
+            guests.append(people)
+            guest_nights += n * people
         code = fields.get(TRAVEL_COUNTRY_CODE_FIELD)
         if code:
             codes.add(code.lower())
@@ -1193,6 +1209,10 @@ def build_travel_dashboard(rows: List[DashboardRow], granularity: str) -> Dict:
                    "series": [{"label": "Nuits", "slot": 0, "keys": TRAVEL_ITEM_TYPES, "data": by_month}]},
         "total_stays": len(rows),
         "total_nights": total_nights,
+        # Nights times guests, over the stays that say how many: what the
+        # stays came to per person ("nuitées").
+        "guest_nights": guest_nights,
+        "avg_guests": round(statistics.mean(guests), 1) if guests else None,
         "countries": len(codes),
         "cities": len(cities),
         "trips": len(trips),
@@ -1205,7 +1225,7 @@ def build_travel_dashboard(rows: List[DashboardRow], granularity: str) -> Dict:
 def build_travel_ranking(rows: List[DashboardRow], by: str, limit: Optional[int] = 10,
                          locale: str = "fr") -> List[Dict]:
     """Stays grouped by country (by="country"), city or property ("hotel"):
-    [{label, key, code, stays, nights, last}], most nights first. `key` is
+    [{label, key, code, stays, nights, guest_nights, last}], most nights first. `key` is
     what the travel panel selects them by (TRAVEL_SELECTORS); a country's
     label is its name in `locale`."""
     totals: Dict[str, Dict] = {}
@@ -1217,9 +1237,10 @@ def build_travel_ranking(rows: List[DashboardRow], by: str, limit: Optional[int]
         code = key.lower() if by == "country" else None
         label = (countries.name(code, locale) or fields.get(TRAVEL_COUNTRY_FIELD) or key) if code else key
         entry = totals.setdefault(key.casefold(), {"label": label, "key": key, "code": code, "stays": 0,
-                                                   "nights": 0, "last": None})
+                                                   "nights": 0, "guest_nights": 0, "last": None})
         entry["stays"] += 1
         entry["nights"] += stay_nights(fields)
+        entry["guest_nights"] += stay_nights(fields) * stay_guests(fields)
         entry["last"] = _latest(entry["last"], ts)
     ranked = sorted(totals.values(), key=lambda e: (-e["nights"], -e["stays"], e["label"].casefold()))
     return ranked[:limit] if limit else ranked
@@ -1256,7 +1277,8 @@ def build_travel_bands(rows: List[DashboardRow]) -> Dict:
 def build_trips(rows: List[DashboardRow], locale: str = "fr", limit: Optional[int] = None) -> List[Dict]:
     """The trips (a run of stays one after the other, named under the
     stays' "Voyage"), latest first: [{key, start, end, nights, stays,
-    countries, cities}]."""
+    guests, rooms, countries, cities}]. A trip's guests and rooms are the
+    most any of its stays had: the same people go from one to the next."""
     trips: Dict[str, Dict] = {}
     for _id, ts, _item_type, _context, _content, fields_json in rows:
         if ts is None:
@@ -1264,12 +1286,14 @@ def build_trips(rows: List[DashboardRow], locale: str = "fr", limit: Optional[in
         fields = _fields(fields_json)
         key = fields.get(TRAVEL_TRIP_FIELD)
         trip = trips.setdefault(key or f"#{_id}", {"key": key, "start": ts, "end": ts, "nights": 0, "stays": 0,
-                                                    "countries": [], "cities": []})
+                                                    "guests": 0, "rooms": 0, "countries": [], "cities": []})
         n = stay_nights(fields)
         trip["start"] = min(trip["start"], ts)
         trip["end"] = max(trip["end"], ts + timedelta(days=n))
         trip["nights"] += n
         trip["stays"] += 1
+        trip["guests"] = max(trip["guests"], stay_guests(fields))
+        trip["rooms"] = max(trip["rooms"], stay_rooms(fields))
         code = (fields.get(TRAVEL_COUNTRY_CODE_FIELD) or "").lower()
         country = (countries.name(code, locale) or fields.get(TRAVEL_COUNTRY_FIELD)) if code else None
         if country and country not in trip["countries"]:
