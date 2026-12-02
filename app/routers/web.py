@@ -591,6 +591,9 @@ _ORDER_CONTEXT_TYPES = (
     # AliExpress: a line, its refund, its dispute and its review all carry the
     # checkout (`parent_orderid`) the line was paid in.
     "aliexpress_order", "aliexpress_unpaid_order", "aliexpress_refund", "aliexpress_dispute", "aliexpress_review",
+    # Airbnb: a stay, its payment, its refund and the reviews on it all carry
+    # the reservation's confirmation code.
+    "airbnb_stay", "airbnb_payment", "airbnb_refund", "airbnb_review", "airbnb_review_received",
 )
 
 

@@ -33,7 +33,7 @@ from typing import Any, Optional
 from faker import Faker
 
 from app.database import anonymized_artifact
-from app.importers import aliexpress, booking, linkedin, netflix, uber, xlsx, zalando
+from app.importers import airbnb, aliexpress, booking, linkedin, netflix, uber, xlsx, zalando
 
 # Field names (lowercased) whose string value is a person's name-like identity.
 NAME_KEYS = {
@@ -562,7 +562,42 @@ def _booking_value(anonymizer: "Anonymizer", key: str, value: Any) -> Any:
     return _GENERIC
 
 
-_JSON_VALUE_RULES = {"booking": _booking_value}
+def _airbnb_value(anonymizer: "Anonymizer", key: str, value: Any) -> Any:
+    """One value of Airbnb's JSON files, by its key
+    (airbnb.anonymization_kind). Dates shifted, Airbnb's vocabulary and
+    country names kept, cities, ids, amounts and the ids inside listing and
+    profile URLs replaced the same way throughout -- so the anonymized copy
+    still places a stay by its searches, ties a payment to its reservation
+    and a thread to its host."""
+    kind = airbnb.anonymization_kind(key) if isinstance(key, str) else None
+    if kind is None or isinstance(value, (dict, list)):
+        return _GENERIC
+    if value is None or value == "" or isinstance(value, bool):
+        return value
+    if kind == "date":
+        return anonymizer._jitter_timestamp(value)
+    if kind == "gps":
+        return anonymizer._pseudo_gps(value)
+    if kind == "id":
+        return anonymizer._pseudo_id(value)
+    if kind == "amount":
+        return anonymizer._remember("amount:" + str(value), lambda: anonymizer._pseudo_amount(str(value)))
+    if not isinstance(value, str):
+        return value
+    if kind == "enum":
+        return value if airbnb.keeps_enum_value(value) else anonymizer._pseudo_text(value)
+    if kind == "country":
+        return value if airbnb.country_code(value) else anonymizer._remember(
+            "label:" + value.strip().casefold(), lambda: anonymizer._faker.country())
+    if kind == "url":
+        return airbnb.replace_url_ids(value, anonymizer._pseudo_id)
+    if kind == "label":
+        return anonymizer._remember(
+            "label:" + value.strip().casefold(), lambda: anonymizer._faker.sentence(nb_words=3).rstrip("."))
+    return _GENERIC
+
+
+_JSON_VALUE_RULES = {"booking": _booking_value, "airbnb": _airbnb_value}
 
 
 _MONEY_NUMBER_RE = re.compile(r"\d[\d.,]*\d|\d")

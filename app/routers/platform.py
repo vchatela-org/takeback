@@ -849,8 +849,17 @@ def rides(
 
 
 # ────────────────────────────────────────────────
-# Voyages (Booking.com): where, how long, how far ahead, and what was searched
+# Voyages (Booking.com, Airbnb): where, how long, how far ahead, and what was
+# searched
 # ────────────────────────────────────────────────
+
+def _own_types(source: str, item_types: List[str]) -> List[str]:
+    """The item types of `item_types` this platform's importer writes (the
+    travel lists name every travel platform's)."""
+    importer = importers.get(source)
+    own = [t for t in item_types if importer and t in importer.type_labels]
+    return own or item_types
+
 
 @router.get("/travel", response_class=HTMLResponse)
 def travel(
@@ -866,10 +875,13 @@ def travel(
     locale = i18n.get_locale()
 
     period = (parse_date(date_from), parse_date(date_to, end_of_day=True))
-    all_rows = crud.get_dashboard_rows(db, source, stats.TRAVEL_ITEM_TYPES, include_1970=include_1970)
+    stay_types = _own_types(source, stats.TRAVEL_ITEM_TYPES)
+    search_types = _own_types(source, stats.TRAVEL_SEARCH_TYPES)
+    review_types = _own_types(source, stats.TRAVEL_REVIEW_TYPES)
+    all_rows = crud.get_dashboard_rows(db, source, stay_types, include_1970=include_1970)
     rows, canceled = stats.split_stays(stats.in_period(all_rows, *period))
     searches = stats.in_period(
-        crud.get_dashboard_rows(db, source, stats.TRAVEL_SEARCH_TYPES, include_1970=include_1970), *period)
+        crud.get_dashboard_rows(db, source, search_types, include_1970=include_1970), *period)
     dashboard = stats.build_travel_dashboard(rows, granularity)
     by_country = stats.build_travel_ranking(rows, "country", limit=None, locale=locale)
 
@@ -880,7 +892,7 @@ def travel(
         )
         return [(item, json.loads(item.fields_json) if item.fields_json else {}) for item in items], total
 
-    reviews, review_count = latest(stats.TRAVEL_REVIEW_TYPES, 6)
+    reviews, review_count = latest(review_types, 6)
     others, _ = latest(stats.TRAVEL_OTHER_TYPES, 10)
     search = stats.build_search_dashboard(searches, granularity)
 
@@ -901,9 +913,10 @@ def travel(
         "reviews": reviews,
         "review_count": review_count,
         "others": others,
-        "stay_types": stats.TRAVEL_ITEM_TYPES,
-        "search_types": stats.TRAVEL_SEARCH_TYPES,
-        "review_types": stats.TRAVEL_REVIEW_TYPES,
+        "stay_types": stay_types,
+        "search_types": search_types,
+        "review_types": review_types,
+        "place_hint": stats.TRAVEL_PLACE_HINTS.get(source),
         "avg_nights": round(dashboard["total_nights"] / dashboard["total_stays"], 1)
         if dashboard["total_stays"] else None,
     })
@@ -921,11 +934,12 @@ def travel_panel(
     hotel, and its `value`), a trip (`by=trip`) or a bar of the nights chart
     (a period); the cancelled ones with `canceled`. Selected in Python: the
     city and the trip are fields (see app/importers/booking.py)."""
-    rows = crud.get_dashboard_rows(db, source, stats.TRAVEL_ITEM_TYPES, include_1970=include_1970)
+    stay_types = _own_types(source, stats.TRAVEL_ITEM_TYPES)
+    rows = crud.get_dashboard_rows(db, source, stay_types, include_1970=include_1970)
     ids = stats.select_stays(rows, by, value, canceled, parse_date(date_from), parse_date(date_to, end_of_day=True))
     return _items_panel_response(
         request, crud.get_items_by_ids(db, ids[:PANEL_LIMIT]), len(ids),
-        browse_url=f"/browse?source={source}&item_type={stats.TRAVEL_ITEM_TYPES[0]}",
+        browse_url=f"/browse?source={source}&item_type={stay_types[0]}",
     )
 
 

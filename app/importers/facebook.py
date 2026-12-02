@@ -35,7 +35,9 @@ class FacebookImporter(BaseImporter):
             return True
         if any(p.parent.name == "inbox" and "facebook" in str(p).lower() for p in root.rglob("message_1.json")):
             return True
-        if any(root.rglob("profile_information.json")):
+        # Airbnb's export has a file of that name too, in its `json/` folder
+        # (app/importers/airbnb.py): Meta never puts one there.
+        if any(p.parent.name != "json" for p in root.rglob("profile_information.json")):
             return True
         # An account with no posts and no messages (e.g. used mostly for
         # groups/marketplace/ads) has none of the signals above -- but the

@@ -99,6 +99,15 @@ VOLATILE_FIELDS = {
                      "Message à l'établissement", "Demande spéciale"),
     # The stay a review is matched to, and its country, come from the stays.
     "booking_review": ("Séjour", "Pays"),
+    # Airbnb: a reservation can be cancelled (and refunded) after an export,
+    # a trip grows a stay, a later search places it (app/importers/airbnb.py).
+    "airbnb_stay": ("Statut", "Annulée", "Annulé le", "Voyage", "Ville", "Pays", "Code pays", "Lieu d'après",
+                    "Montant", "Remboursé", "Prix par nuit", "Message à l'hôte"),
+    # What these are matched to, and their status, come from the stays.
+    "airbnb_payment": ("Statut", "Ville", "Arrivée", "Nuits", "Logement", "Tentatives refusées",
+                       "Mode de paiement"),
+    "airbnb_review": ("Séjour", "Ville", "Pays"),
+    "airbnb_review_received": ("Séjour", "Logement"),
 }
 # Item types dated by their latest occurrence rather than their creation (a
 # LinkedIn Learning course is dated by its last viewing): that date moves

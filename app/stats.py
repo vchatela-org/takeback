@@ -81,11 +81,16 @@ NETFLIX_PAYMENT_TYPE = "netflix_payment"
 UBER_TRIP_TYPE = "uber_trip"
 UBER_CANCELLATION_FEE_TYPE = "uber_cancellation_fee"
 UBER_EATS_ORDER_TYPE = "uber_eats_order"
+# Airbnb (app/importers/airbnb.py): what a reservation was charged, and what
+# came back when it was cancelled -- under fields["Type"], "Hébergement".
+AIRBNB_PAYMENT_TYPE = "airbnb_payment"
+AIRBNB_REFUND_TYPE = "airbnb_refund"
 PURCHASE_LINE_ITEM_TYPES = [
     "order_item", "digital_order", "audible_order", SEAZON_ORDER_TYPE, ZALANDO_ORDER_TYPE, ALIEXPRESS_ORDER_TYPE,
-    NETFLIX_PAYMENT_TYPE, UBER_TRIP_TYPE, UBER_CANCELLATION_FEE_TYPE, UBER_EATS_ORDER_TYPE,
+    NETFLIX_PAYMENT_TYPE, UBER_TRIP_TYPE, UBER_CANCELLATION_FEE_TYPE, UBER_EATS_ORDER_TYPE, AIRBNB_PAYMENT_TYPE,
 ]
-RETURN_ITEM_TYPES = ["return", "return_status", SEAZON_REFUND_TYPE, ZALANDO_RETURN_TYPE, ALIEXPRESS_REFUND_TYPE]
+RETURN_ITEM_TYPES = ["return", "return_status", SEAZON_REFUND_TYPE, ZALANDO_RETURN_TYPE, ALIEXPRESS_REFUND_TYPE,
+                     AIRBNB_REFUND_TYPE]
 PURCHASE_ITEM_TYPES = PURCHASE_LINE_ITEM_TYPES + RETURN_ITEM_TYPES
 # What gates Seazon's own two tabs: a box (the formula it was paid as) and
 # the dishes that went in it. Amazon holds neither type.
@@ -1081,13 +1086,14 @@ def build_ride_ranking(rows: List[DashboardRow], by: str, limit: Optional[int] =
 
 
 # ────────────────────────────────────────────────
-# Travel (Booking.com): where you stayed, how long, how far ahead you
-# booked, and what you searched for
+# Travel (Booking.com, Airbnb): where you stayed, how long, how far ahead
+# you booked, and what you searched for. A platform's page reads only its
+# own types (one source per page).
 # ────────────────────────────────────────────────
 
-TRAVEL_ITEM_TYPES = ["booking_stay"]
-TRAVEL_SEARCH_TYPES = ["booking_search"]
-TRAVEL_REVIEW_TYPES = ["booking_review"]
+TRAVEL_ITEM_TYPES = ["booking_stay", "airbnb_stay"]
+TRAVEL_SEARCH_TYPES = ["booking_search", "airbnb_search"]
+TRAVEL_REVIEW_TYPES = ["booking_review", "airbnb_review"]
 # Shown on the tab as a short list, not charts: a handful each.
 TRAVEL_OTHER_TYPES = ["booking_flight", "booking_car_rental"]
 TRAVEL_NIGHTS_FIELD = "Nuits"
@@ -1104,6 +1110,13 @@ TRAVEL_ROOMS_FIELD = "Chambres"
 TRAVEL_CANCELED_FIELD = "Annulée"
 TRAVEL_TRIP_FIELD = "Voyage"
 MONTH_NAMES_FR = ["Janv.", "Févr.", "Mars", "Avr.", "Mai", "Juin", "Juil.", "Août", "Sept.", "Oct.", "Nov.", "Déc."]
+# Where a platform's stays get their country from, for the tab's tooltip.
+TRAVEL_PLACE_HINTS = {
+    "booking": "Le pays d'un séjour vient des voyages de l'export (depuis 2017) ; les séjours plus anciens sont "
+               "comptés mais pas placés.",
+    "airbnb": "L'export Airbnb ne donne pas le lieu d'une réservation : un séjour est placé par une recherche faite "
+              "pour ses dates exactes. Les autres sont comptés mais pas placés.",
+}
 # What a stay can be selected by (the travel panel's `by`) -> the field holding it.
 TRAVEL_SELECTORS = {
     "country": TRAVEL_COUNTRY_CODE_FIELD, "city": TRAVEL_CITY_FIELD, "hotel": TRAVEL_HOTEL_FIELD,
@@ -1369,10 +1382,12 @@ _PURCHASE_TYPES = {
     UBER_TRIP_TYPE: "Courses",
     UBER_CANCELLATION_FEE_TYPE: "Courses",
     UBER_EATS_ORDER_TYPE: "Commandes de repas",
+    AIRBNB_PAYMENT_TYPE: "Hébergements",
 }
 _RETURN_AMOUNT_FIELD = {
     "return": "Montant remboursé", "return_status": "Montant", SEAZON_REFUND_TYPE: "Montant remboursé",
     ZALANDO_RETURN_TYPE: "Montant remboursé", ALIEXPRESS_REFUND_TYPE: "Montant remboursé",
+    AIRBNB_REFUND_TYPE: "Montant remboursé",
 }
 
 # Only "order_item" (retail) carries a real product department (Order
@@ -1401,6 +1416,8 @@ _NETFLIX_CATEGORY_FIELD = "Offre"
 # "Uber Eats" for an order, "Frais d'annulation" for a cancelled ride's fee.
 _UBER_CATEGORY_FIELD = "Service"
 _UBER_TYPES = {UBER_TRIP_TYPE, UBER_CANCELLATION_FEE_TYPE, UBER_EATS_ORDER_TYPE}
+# An Airbnb payment's category: what was paid for ("Hébergement").
+_AIRBNB_CATEGORY_FIELD = "Type"
 
 # Dimensions purchases can be split by -- UI key -> the label the purchase
 # list and the charts show for it. "none" and "category" are handled
@@ -1448,6 +1465,7 @@ PURCHASE_GROUP_DIMENSIONS = {
 _PURCHASE_EXTRA_DIMENSIONS_BY_SOURCE = {
     "seazon": {"formula": "Formule"},
     "uber": dict(_EXTRA_GROUP_FIELDS),
+    "airbnb": {"city": _EXTRA_GROUP_FIELDS["city"]},
 }
 
 # What one platform's purchase page offers, and what it calls the category
@@ -1477,16 +1495,19 @@ _PURCHASE_DIMENSIONS_BY_SOURCE = {
     # An Uber ride carries its product (read as its category), its city and
     # how it was paid; an Uber Eats order its restaurant and city too.
     "uber": ("category", "none", "city", "restaurant", "payment_method"),
+    # An Airbnb payment carries what it paid for (read as its category), the
+    # city its stay was placed in when known, how it was paid and its status.
+    "airbnb": ("category", "none", "city", "payment_method", "status"),
 }
 _PURCHASE_CATEGORY_LABELS_BY_SOURCE = {
     "seazon": "Catégorie", "zalando": "Boutique", "aliexpress": _CURRENCY_CATEGORY_LABEL,
-    "netflix": _NETFLIX_CATEGORY_FIELD, "uber": _UBER_CATEGORY_FIELD,
+    "netflix": _NETFLIX_CATEGORY_FIELD, "uber": _UBER_CATEGORY_FIELD, "airbnb": _AIRBNB_CATEGORY_FIELD,
 }
 # The item type a platform's own order lines use, for the one link that has
 # to name it: a return's "what was ordered" column (templates/browse.html).
 _PURCHASE_LINE_TYPE_BY_SOURCE = {
     "seazon": SEAZON_ORDER_TYPE, "zalando": ZALANDO_ORDER_TYPE, "aliexpress": ALIEXPRESS_ORDER_TYPE,
-    "netflix": NETFLIX_PAYMENT_TYPE, "uber": UBER_TRIP_TYPE,
+    "netflix": NETFLIX_PAYMENT_TYPE, "uber": UBER_TRIP_TYPE, "airbnb": AIRBNB_PAYMENT_TYPE,
 }
 
 _NO_GROUPING_LABEL = "Total"
@@ -1573,6 +1594,8 @@ def purchase_category(item_type: str, fields: Dict) -> str:
         return fields.get(_NETFLIX_CATEGORY_FIELD) or "Sans offre"
     if item_type in _UBER_TYPES:
         return fields.get(_UBER_CATEGORY_FIELD) or "Uber"
+    if item_type == AIRBNB_PAYMENT_TYPE:
+        return fields.get(_AIRBNB_CATEGORY_FIELD) or "Hébergement"
     return _DIGITAL_CATEGORY_LABEL
 
 

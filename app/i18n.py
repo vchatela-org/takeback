@@ -98,6 +98,7 @@ CATALOGS: Dict[str, Dict[str, str]] = {
         "export.seazon": "Mon compte › Mes données personnelles › Demander mes données (RGPD)",
         "export.zalando": "Mon compte › Mes données › Télécharger mes données",
         "export.booking": "Mon compte › Paramètres de confidentialité › Demander vos données",
+        "export.airbnb": "Compte › Confidentialité › Demander vos données personnelles",
     },
     "en": {
         "a11y.close": "Close",
@@ -140,6 +141,7 @@ CATALOGS: Dict[str, Dict[str, str]] = {
         "export.seazon": "My account › My personal data › Request my data (GDPR)",
         "export.zalando": "My account › My data › Download my data",
         "export.booking": "My account › Privacy settings › Request your data",
+        "export.airbnb": "Account › Privacy › Request your personal data",
     },
 }
 
@@ -223,6 +225,16 @@ TYPE_LABELS: Dict[str, Dict[str, str]] = {
         "booking_car_rental": "Car rental",
         "booking_wishlist_item": "Saved to a list",
         "booking_promotion": "Promotion",
+        # Airbnb.
+        "airbnb_stay": "Stay",
+        "airbnb_payment": "Payment",
+        "airbnb_refund": "Refund",
+        "airbnb_review": "Review",
+        "airbnb_review_received": "Review received",
+        "airbnb_search": "Search",
+        "airbnb_wishlist_item": "Saved to a list",
+        "airbnb_support_email": "Support e-mail",
+        "airbnb_account": "Account",
         # Reddit.
         "announcement": "Announcement",
         "post_vote": "Post vote",

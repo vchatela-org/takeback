@@ -2,7 +2,7 @@
 
 Import, parse and browse the "download your data" exports the platforms give
 you (Facebook, Instagram, Google Takeout, Amazon, LinkedIn, Seazon, Zalando,
-Reddit, AliExpress, Netflix, Uber, Booking.com, and more to come) — a single self-hosted app.
+Reddit, AliExpress, Netflix, Uber, Booking.com, Airbnb, and more to come) — a single self-hosted app.
 
 ## Scope
 
@@ -20,7 +20,7 @@ Where a new source goes:
 
 | The source is... | It goes... | Examples |
 |---|---|---|
-| a platform's whole "your data" archive: many categories, text, made to be browsed | into Takeback, as an import module | Meta, Google Takeout, Amazon (Kindle and Audible included), LinkedIn, Seazon, Zalando, Reddit, AliExpress, Netflix, Uber, Booking.com, the Spotify export |
+| a platform's whole "your data" archive: many categories, text, made to be browsed | into Takeback, as an import module | Meta, Google Takeout, Amazon (Kindle and Audible included), LinkedIn, Seazon, Zalando, Reddit, AliExpress, Netflix, Uber, Booking.com, Airbnb, the Spotify export |
 | measurements to plot or cross-reference, from the source's API and/or its export file | into a dedicated sync tool, which writes to InfluxDB | Renpho, Whoop, MyTherapy, MyFitnessPal, Audiobookshelf (see [Tributary](https://github.com/vchatela-org/tributary)) |
 | a tool that already has its own storage and interface | nowhere: it stays as it is | garmin-grafana, Tautulli, Your Spotify |
 
@@ -103,7 +103,7 @@ re-analysis can simply be run again.
 
 1. On the **Imports** page, drop the `.zip` archive downloaded from Amazon,
    Facebook, Instagram (JSON format), Google Takeout, LinkedIn, Seazon, Zalando,
-   Reddit, AliExpress, Netflix, Uber or Booking.com. For an export split across several zips (common for Facebook on
+   Reddit, AliExpress, Netflix, Uber, Booking.com or Airbnb. For an export split across several zips (common for Facebook on
    large accounts), select them all at once: each file is sent in its own
    request (rather than one multi-gigabyte bundle) via `/imports/start` →
    `/imports/{id}/upload-file` × N → `/imports/{id}/finalize`, so nothing
@@ -261,8 +261,8 @@ everything else (sleep, sport, health...). With `TAKEBACK_INFLUXDB_URL`, a push
 | `MediaStats` | `reading_session` | Kindle and Audible sessions | `source` (`kindle`/`audible`), `kind` (`ebook`/`audiobook`), `device` | `minutes` (f), `sessions` (i), `pages` (i, Kindle), `title` (s) |
 | `MediaStats` | `book_finished` | finished Kindle books | `source`, `kind` | `count` (i), `title` (s) |
 | `MediaStats` | `music_play` | songs played on YouTube Music (Google Takeout) | `source` (`youtube_music`), `kind` (`music`) | `plays` (i), `title` (s), `artist` (s) |
-| `TravelStats` | `stay` | hotel stays booked on Booking.com, at their arrival date (a cancelled booking is not one) | `source` (`booking`), `kind` (`hotel`), `country` (ISO code: `IT`, `FR`...), `purpose` (`leisure`/`business`) | `nights` (i), `stays` (i), `guests` (i) |
-| `ShoppingStats` | `purchase` | purchase lines (Amazon, Seazon, Zalando and AliExpress orders, digital, Audible, Netflix billed periods, Uber rides and Uber Eats orders) | `source`, `kind` (`retail`/`digital`/`audible`/`meal`/`fashion`/`marketplace`/`subscription`/`ride`/`food_delivery`), `department`, `currency` | `amount` (f), `lines` (i), `orders` (i) |
+| `TravelStats` | `stay` | stays booked on Booking.com or Airbnb, at their arrival date (a cancelled booking is not one) | `source` (`booking`/`airbnb`), `kind` (`hotel`/`rental`), `country` (ISO code: `IT`, `FR`...), `purpose` (`leisure`/`business`, Booking.com only) | `nights` (i), `stays` (i), `guests` (i) |
+| `ShoppingStats` | `purchase` | purchase lines (Amazon, Seazon, Zalando and AliExpress orders, digital, Audible, Netflix billed periods, Uber rides and Uber Eats orders, Airbnb reservations charged) | `source`, `kind` (`retail`/`digital`/`audible`/`meal`/`fashion`/`marketplace`/`subscription`/`ride`/`food_delivery`/`lodging`), `department`, `currency` | `amount` (f), `lines` (i), `orders` (i) |
 
 A song played carries no duration: Google's export dates each play and stops
 there. The Musique tab estimates one (a play lasts until the next one, within
@@ -302,6 +302,14 @@ Booking.com's export gives no price at all: its stays are no purchase and go
 to `TravelStats` instead, one point per stay at its arrival date, with its
 nights. The country is the only place that leaves, as an ISO code; the city,
 the property and its address stay in the app.
+
+Airbnb's export does give what each reservation was charged: one
+`airbnb_payment` per reservation charged, under `kind=lodging` with
+`department=Hébergement`, dated when it was booked (a refund is a return,
+not pushed, like the other platforms'). Its stays go to `TravelStats` as
+`kind=rental`. A reservation names no place, so a stay has a country only
+when a search was made for its exact dates; the listing and the city stay in
+the app.
 
 Rules, all covered by `tests/test_influx_export.py`:
 

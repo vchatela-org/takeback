@@ -85,6 +85,12 @@ _PLATFORMS = {
         "Mon compte › Paramètres de confidentialité › Demander vos données",
         "export.booking",
     ),
+    # Airbnb's own "Rausch" red, bright enough for both themes.
+    "airbnb": Platform(
+        "airbnb", "Airbnb", "bi-house-heart", "#ff385c",
+        "Compte › Confidentialité › Demander vos données personnelles",
+        "export.airbnb",
+    ),
 }
 
 # Shown greyed out, as coming next, until an import module reads their export.
