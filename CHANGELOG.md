@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.12.0](https://github.com/vchatela-org/takeback/compare/v1.11.0...v1.12.0) (2026-12-02)
+
+
+### Features
+
+* **airbnb:** import Airbnb's data export, Voyages tab and Airbnb purchases ([#90](https://github.com/vchatela-org/takeback/issues/90)) ([0d55900](https://github.com/vchatela-org/takeback/commit/0d5590047bb6359ebd93e385c8e8c3b208449d2e))
+
+
+### Bug Fixes
+
+* **booking:** count a stay once, not once per room; show guests and r… ([#88](https://github.com/vchatela-org/takeback/issues/88)) ([a7cb0d2](https://github.com/vchatela-org/takeback/commit/a7cb0d28598d5ccf990468c1c7ec2aa95ed9dfae))
+
 ## [1.11.0](https://github.com/vchatela-org/takeback/compare/v1.10.0...v1.11.0) (2026-12-01)
 
 
