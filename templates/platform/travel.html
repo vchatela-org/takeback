@@ -73,7 +73,7 @@
   {% endcall %}</div>
   <div class="col">{{ m.kpi("Pays", d.countries | num, icon="bi-globe-europe-africa",
                             sub=((d.cities | num) ~ " ville(s)") if d.cities else None,
-                            tooltip="Le pays d'un séjour vient des voyages de l'export (depuis 2017) ; les séjours plus anciens sont comptés mais pas placés.") }}</div>
+                            tooltip=place_hint) }}</div>
   <div class="col">{{ m.kpi("Voyages", d.trips | num, icon="bi-suitcase-lg",
                             sub=("réservé " ~ (d.median_lead | num) ~ " jour(s) à l'avance (médiane)") if d.median_lead is not none else None,
                             tooltip="Un voyage est une suite de séjours qui se suivent (moins d'un jour entre un départ et l'arrivée suivante).") }}</div>
@@ -239,6 +239,7 @@
                 <div class="small text-muted">{{ [f.get("Établissement") if f.get("Titre") else None, f.get("Ville"), f.get("Pays")] | select | join(" · ") }}{% if item.timestamp %} · {{ item.timestamp | date_fr }}{% endif %}</div>
                 {% if f.get("Points positifs") %}<p class="review-pro">{{ f["Points positifs"] | truncate(220) }}</p>{% endif %}
                 {% if f.get("Points négatifs") %}<p class="review-con">{{ f["Points négatifs"] | truncate(220) }}</p>{% endif %}
+                {% if item.item_type == "airbnb_review" and item.content %}<p class="mb-0 small">{{ f.get("Note") ~ " · " if f.get("Note") }}{{ item.content | truncate(220) }}</p>{% endif %}
               </div>
             </a>
           </div>
@@ -255,7 +256,7 @@
         <div class="chart-head">
           <div>
             <h2 class="chart-title">Vols et voitures</h2>
-            <p class="chart-hint">Réservés sur Booking.com.</p>
+            <p class="chart-hint">Réservés sur {{ platform.label }}.</p>
           </div>
         </div>
         <ul class="list-unstyled mb-0">

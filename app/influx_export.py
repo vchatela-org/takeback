@@ -73,6 +73,8 @@ _KIND_BY_PURCHASE = {
     stats.UBER_TRIP_TYPE: "ride",
     stats.UBER_CANCELLATION_FEE_TYPE: "ride",
     stats.UBER_EATS_ORDER_TYPE: "food_delivery",
+    # Airbnb (app/importers/airbnb.py): what a reservation was charged.
+    stats.AIRBNB_PAYMENT_TYPE: "lodging",
 }
 # Reading/listening item type -> (tracker, kind of media).
 _READING_TRACKER = {
@@ -146,13 +148,15 @@ def _reading_fields(row: ExportRow) -> Dict[str, Any]:
 
 # A stay's purpose, as a tag: the importer's French label back to a stable word.
 _TRAVEL_PURPOSE = {"Loisirs": "leisure", "Affaires": "business"}
+# What was booked: a hotel room (Booking.com) or a home rented (Airbnb).
+_STAY_KIND = {"booking_stay": "hotel", "airbnb_stay": "rental"}
 
 
 def _stay_tags(row: ExportRow) -> Dict[str, Optional[str]]:
     code = row.fields.get(stats.TRAVEL_COUNTRY_CODE_FIELD)
     return {
         "source": row.source,
-        "kind": "hotel",
+        "kind": _STAY_KIND.get(row.item_type),
         "country": code.upper() if code else None,
         "purpose": _TRAVEL_PURPOSE.get(row.fields.get(stats.TRAVEL_PURPOSE_FIELD) or ""),
     }
@@ -213,7 +217,7 @@ SERIES: List[Series] = [
         # purchases page.
         distinct={"orders": lambda row: row.context or f"#{row.id}"},
     ),
-    # Hotel stays (Booking.com), at their arrival date: nights, by country
+    # Stays (Booking.com, Airbnb), at their arrival date: nights, by country
     # (an ISO code, never a city or a property) and purpose. A cancelled
     # booking is not a stay.
     Series(
