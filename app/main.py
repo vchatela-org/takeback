@@ -3,7 +3,7 @@ import logging
 from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 
-from app import i18n, processing, scheduler
+from app import anonymize, i18n, processing, scheduler
 from app.__version__ import __version__
 from app.config import settings
 from app.database import init_db, imports_dir
@@ -18,6 +18,8 @@ logger = logging.getLogger(__name__)
 init_db()
 # Imports cut off by the previous run's end would show "en cours" forever.
 processing.recover_interrupted_imports()
+# Likewise an anonymization: its page would poll forever, with no way to restart it.
+anonymize.recover_interrupted_jobs()
 # Sinks (InfluxDB) run in a background thread, only when configured.
 scheduler.start()
 
