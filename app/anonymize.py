@@ -34,7 +34,7 @@ from typing import Any, Optional
 from faker import Faker
 
 from app.database import anonymized_artifact, anonymized_dir
-from app.importers import airbnb, aliexpress, booking, linkedin, netflix, uber, xlsx, zalando
+from app.importers import airbnb, aliexpress, booking, discord, linkedin, netflix, uber, xlsx, zalando
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +107,10 @@ MAX_IN_MEMORY_FILE_BYTES = 128 * 1024 * 1024
 # first lines are kept: a sample is what an anonymized copy is for, and the
 # rest would only make the archive huge.
 MAX_JSON_LINES = 5000
+# ...plus, for event logs, the first lines of every event type beyond that,
+# so a rare event (one per month in a million lines) is still in the sample.
+MAX_JSON_LINES_PER_EVENT_TYPE = 10
+_EVENT_TYPE_RE = re.compile(r'"event_type"\s*:\s*"([^"]*)"')
 # The longest first line read to tell JSON Lines from a regular JSON document:
 # a minified document is one huge line, and must not be read whole to find out.
 _MAX_JSON_LINE_BYTES = 1024 * 1024
@@ -167,7 +171,7 @@ class PathAnonymizer:
 
 
 class Anonymizer:
-    def __init__(self, paths: PathAnonymizer, corrupt_encoding: bool = False, json_rule=None):
+    def __init__(self, paths: PathAnonymizer, corrupt_encoding: bool = False, json_rule=None, key_rule=None):
         self._faker = Faker("fr_FR")
         self._paths = paths
         self._map: dict[str, str] = {}
@@ -176,6 +180,9 @@ class Anonymizer:
         # _JSON_VALUE_RULES): (key, value) -> the value to write, or
         # _GENERIC to leave it to walk()'s generic rules.
         self._json_rule = json_rule
+        # A source's own rule for object keys (_JSON_KEY_RULES): key -> the
+        # key to write. Discord keys its index files by channel/server id.
+        self._key_rule = key_rule
         # One offset for the whole export: real dates are shifted, not
         # scrambled, so relative ordering/duration between events survives.
         self._day_offset = timedelta(days=random.randint(30, 900) * random.choice([-1, 1]))
@@ -357,6 +364,8 @@ class Anonymizer:
         """An object key, kept -- unless it is an e-mail address."""
         if isinstance(key, str) and _EMAIL_KEY_RE.match(key):
             return self._pseudo_contact("email", key)
+        if self._key_rule is not None:
+            return self._key_rule(self, key)
         return key
 
     def walk(self, key: str, value: Any) -> Any:
@@ -614,7 +623,106 @@ def _airbnb_value(anonymizer: "Anonymizer", key: str, value: Any) -> Any:
     return _GENERIC
 
 
-_JSON_VALUE_RULES = {"booking": _booking_value, "airbnb": _airbnb_value}
+_DISCORD_ATTACHMENT_RE = re.compile(r"^https?://[^/]+/attachments/(\d+)/(\d+)/([^?\s]*)")
+
+
+def _discord_snowflake(anonymizer: "Anonymizer", value: Any) -> Any:
+    """A Discord id, replaced by another of the same shape, the same one
+    wherever it appears: a value, an index key, a folder name."""
+    replacement = anonymizer._remember(str(value), lambda: str(random.randint(10**17, 10**19 - 1)))
+    return int(replacement) if isinstance(value, int) else replacement
+
+
+def _discord_label(anonymizer: "Anonymizer", value: str) -> str:
+    """A channel, server or application name, replaced the same way
+    throughout -- by its exact spelling: "General" and "general" are two
+    channels. A channel name in Discord's slug shape stays one."""
+    def generate() -> str:
+        if value == value.lower() and " " not in value.strip():
+            return "-".join(anonymizer._faker.words(2))
+        return anonymizer._faker.sentence(nb_words=3).rstrip(".")
+    return anonymizer._remember("label:" + value.strip(), generate)
+
+
+def _discord_date(anonymizer: "Anonymizer", value: Any) -> Any:
+    """A date shifted like any timestamp, written back in its own shape:
+    "2024-02-10 14:27:24" (messages), '"2026-02-06T07:45:58Z"' (telemetry,
+    quoted inside the string), epoch milliseconds."""
+    if isinstance(value, str) and not value.strip('"').isdigit():
+        quoted = value.startswith('"') and value.endswith('"') and len(value) > 1
+        inner = value[1:-1] if quoted else value
+        try:
+            parsed = datetime.fromisoformat(inner.replace("Z", "+00:00"))
+        except ValueError:
+            return anonymizer._jitter_timestamp(value)
+        text = (parsed + anonymizer._day_offset).isoformat(
+            sep="T" if "T" in inner else " ", timespec="microseconds" if "." in inner else "seconds")
+        if inner.endswith("Z"):
+            text = text.replace("+00:00", "Z")
+        return f'"{text}"' if quoted else text
+    return anonymizer._jitter_timestamp(value)
+
+
+def _discord_attachments(anonymizer: "Anonymizer", value: Any) -> Any:
+    """The Attachments cell: each link rebuilt with fake ids and file name,
+    keeping its extension; an empty cell stays empty."""
+    if not isinstance(value, str) or not value.strip():
+        return value
+    links = []
+    for link in value.split():
+        match = _DISCORD_ATTACHMENT_RE.match(link)
+        suffix = Path(match.group(3)).suffix.lower() if match else Path(link.split("?")[0]).suffix.lower()
+        channel, attachment = (match.group(1), match.group(2)) if match else ("0", link)
+        links.append("https://cdn.discordapp.com/attachments/{}/{}/{}{}".format(
+            _discord_snowflake(anonymizer, channel), _discord_snowflake(anonymizer, attachment),
+            anonymizer._faker.word(), suffix))
+    return " ".join(links)
+
+
+def _discord_value(anonymizer: "Anonymizer", key: str, value: Any) -> Any:
+    """One value of Discord's package, by its key and shape
+    (discord.anonymization_kind): ids replaced the same way everywhere,
+    dates shifted in their own format, Discord's vocabulary and numbers kept,
+    names replaced -- so the copy still joins a message to its channel and
+    its server, and the telemetry still says which event it is."""
+    if isinstance(value, (dict, list)):
+        return _GENERIC
+    kind = discord.anonymization_kind(key if isinstance(key, str) else "", value)
+    if kind in ("keep", "number"):
+        return value
+    if kind == "date":
+        return _discord_date(anonymizer, value)
+    if kind == "snowflake":
+        return _discord_snowflake(anonymizer, value)
+    if kind == "attachments":
+        return _discord_attachments(anonymizer, value)
+    if kind == "person" and isinstance(value, str):
+        return anonymizer._pseudo_name(value)
+    if kind == "label" and isinstance(value, str):
+        return _discord_label(anonymizer, value)
+    if kind == "index_name":
+        template, names = discord.index_name_parts(value)
+        return template.format(*(
+            anonymizer._pseudo_name(name) if part == "person" else _discord_label(anonymizer, name)
+            for part, name in names
+        ))
+    return _GENERIC
+
+
+def _discord_key(anonymizer: "Anonymizer", key: Any) -> Any:
+    """An id used as a key (Messages/index.json, the settings' servers) is
+    replaced like the id itself; a link used as one (the favorite GIFs, keyed
+    by their address) by a made-up link."""
+    if isinstance(key, str) and discord.SNOWFLAKE_RE.match(key):
+        return _discord_snowflake(anonymizer, key)
+    if isinstance(key, str) and key.startswith(("http://", "https://")):
+        return anonymizer._remember("url:" + key, anonymizer._faker.url)
+    return key
+
+
+_JSON_VALUE_RULES = {"booking": _booking_value, "airbnb": _airbnb_value, "discord": _discord_value}
+_JSON_KEY_RULES = {"discord": _discord_key}
+_DISCORD_DIR_RE = re.compile(r"^(c?)(\d{15,21})$")
 
 
 _MONEY_NUMBER_RE = re.compile(r"\d[\d.,]*\d|\d")
@@ -667,6 +775,15 @@ def _new_relpath(anonymizer: Anonymizer, paths: PathAnonymizer, rel: str, source
         # member's id ("Shares_387121575.csv"): replaced like any identifier,
         # the same fake id on every file.
         new_rel = linkedin.MEMBER_ID_SUFFIX_RE.sub(lambda m: "_" + anonymizer._pseudo_id(m.group()[1:]), new_rel)
+    if source_key == "discord":
+        # Messages/c<channel id>/, Servers/<server id>/: the same fake id as
+        # in the files that name them.
+        parts = new_rel.split("/")
+        for i, part in enumerate(parts[:-1]):
+            match = _DISCORD_DIR_RE.match(part)
+            if match:
+                parts[i] = match.group(1) + _discord_snowflake(anonymizer, match.group(2))
+        new_rel = "/".join(parts)
     return new_rel
 
 
@@ -694,16 +811,23 @@ def _is_json_lines(path: Path) -> bool:
 
 def _anonymize_json_lines(zf: zipfile.ZipFile, anonymizer: Anonymizer, path: Path, new_rel: str) -> Optional[str]:
     """Rewrite a JSON Lines file one line at a time, keeping its first
-    MAX_JSON_LINES lines. Returns a note when lines were left out."""
+    MAX_JSON_LINES lines, and for an event log the first
+    MAX_JSON_LINES_PER_EVENT_TYPE lines of every "event_type" too. Returns a
+    note when lines were left out."""
     kept = total = 0
+    per_type: dict = {}
     with open(path, "r", encoding="utf-8", errors="replace") as src, \
             zf.open(new_rel, "w", force_zip64=True) as out:
         for line in src:
             if not line.strip():
                 continue
             total += 1
-            if kept >= MAX_JSON_LINES:
+            match = _EVENT_TYPE_RE.search(line)
+            event_type = match.group(1) if match else None
+            seen = per_type.get(event_type, 0)
+            if kept >= MAX_JSON_LINES and (event_type is None or seen >= MAX_JSON_LINES_PER_EVENT_TYPE):
                 continue  # still counted, for the note
+            per_type[event_type] = seen + 1
             try:
                 record = json.loads(line)
             except ValueError:
@@ -711,7 +835,7 @@ def _anonymize_json_lines(zf: zipfile.ZipFile, anonymizer: Anonymizer, path: Pat
             out.write((json.dumps(anonymizer.walk("", record), ensure_ascii=False) + "\n").encode("utf-8"))
             kept += 1
     if total > kept:
-        return f"{new_rel}: {kept} premières lignes gardées sur {total}"
+        return f"{new_rel}: {kept} lignes gardées sur {total}"
     return None
 
 
@@ -798,7 +922,8 @@ def anonymize_export(root: Path, dest_zip: Path, source_key: Optional[str] = Non
     corrupt_encoding = source_key in ("facebook", "instagram")
     paths = PathAnonymizer(Faker("fr_FR"))
     anonymizer = Anonymizer(paths, corrupt_encoding=corrupt_encoding,
-                            json_rule=_JSON_VALUE_RULES.get(source_key or ""))
+                            json_rule=_JSON_VALUE_RULES.get(source_key or ""),
+                            key_rule=_JSON_KEY_RULES.get(source_key or ""))
     failures: list[str] = []
 
     with zipfile.ZipFile(dest_zip, "w", zipfile.ZIP_DEFLATED) as zf:

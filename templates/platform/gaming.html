@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Jeux & vocal — {{ platform.label }}{% endblock %}
+
+{% set d = dashboard %}
+{% set panel = '/p/' ~ platform.key ~ '/panel' %}
+
+{#- One ranked list: entries are {label, ...}; `value` renders an entry's
+    number, `bar` is the field the bars scale on, `drill` the panel filter. -#}
+{% macro ranking(title, hint, entries, bar, item_types, drill_key, unit, value) -%}
+<div class="card chart-card h-100">
+  <div class="card-body">
+    <div class="chart-head">
+      <div>
+        <h2 class="chart-title">{{ title }}</h2>
+        <p class="chart-hint">{{ hint }}</p>
+      </div>
+    </div>
+    {% if entries %}
+    <ol class="rank-list">
+      {% set top_max = entries[0][bar] if entries else 0 %}
+      {% for e in entries %}
+      <li>
+        <a class="rank-row" href="#"
+           data-drill-url="{{ url_with(request, panel, item_type=item_types, granularity=None, **{drill_key: e.label}) }}"
+           data-drill-title="{{ e.label }}" data-drill-subtitle="{{ unit }}">
+          <span class="rank-label" title="{{ e.label }}">{{ e.label }}</span>
+          <span class="num fw-semibold">{{ value(e) }}</span>
+          <span class="small text-muted">{% if e.last %}{{ e.last.strftime('%d/%m/%Y') }}{% endif %}</span>
+          <span></span>
+          <span class="rank-bar"><span style="width: {{ (e[bar] / top_max * 100) if top_max else 0 }}%"></span></span>
+        </a>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    <p class="chart-hint mb-0">Rien sur cette période.</p>
+    {% endif %}
+  </div>
+</div>
+{%- endmacro %}
+
+{% macro minutes_value(e) %}{{ e.minutes | duration }}{% endmacro %}
+{% macro count_value(e) %}{{ e.count | num }}{% endmacro %}
+
+{% block content %}
+{% include "platform/_header.html" %}
+
+{% call m.filter_bar(request, date_from, date_to, years, granularity, undated) %}{% endcall %}
+
+{% if not games and d.sessions == 0 and not open_count %}
+<div class="card">
+  <div class="card-body empty-state">
+    <i class="bi bi-controller"></i>
+    <p class="mt-2 mb-0">Ni jeu ni vocal sur cette période.</p>
+  </div>
+</div>
+{% else %}
+
+<div class="row row-cols-1 row-cols-sm-2 row-cols-xl-4 g-3 mb-4">
+  <div class="col">{{ m.kpi("Temps de jeu", game_minutes_label, icon="bi-controller",
+                            sub=(games | length | num) ~ " jeu(x)",
+                            tooltip="Le temps pendant lequel Discord a vu chaque jeu tourner, cumulé depuis le début du compte. Un jeu est rangé dans la période de sa dernière partie : l'export ne détaille pas son temps par date.") }}</div>
+  <div class="col">{{ m.kpi("Temps en vocal", voice_minutes_label, icon="bi-headset",
+                            sub=(d.sessions | num) ~ " session(s) · " ~ (voice_days | num) ~ " jour(s)",
+                            tooltip="Salons vocaux et appels, mesurés par Discord à chaque sortie du vocal. Les connexions de moins d'une seconde ne comptent pas.") }}</div>
+  <div class="col">{{ m.kpi("Appels privés", call_minutes_label, icon="bi-telephone",
+                            sub=((stream_count | num) ~ " partage(s) d'écran ou de caméra") if stream_count else None) }}</div>
+  <div class="col">{{ m.kpi("Ouvertures de l'appli", open_count | num, icon="bi-phone",
+                            sub=(open_devices | map(attribute='label') | join(", ")) if open_devices else None,
+                            tooltip="Chaque fois que l'appli a été ouverte, d'après la télémétrie de Discord (l'appli mobile surtout : l'appli de bureau reste ouverte).") }}</div>
+</div>
+
+{% if d.sessions %}
+<div class="mb-4">
+  {{ m.chart_card("voiceChart", "Heures en vocal",
+                  hint="Salons vocaux et appels privés, par période. Cliquez sur une barre pour voir les sessions.",
+                  height=300, values_toggle=True) }}
+</div>
+{% endif %}
+
+<div class="row g-3 mb-4">
+  <div class="col-xl-6">
+    {{ ranking("Jeux les plus joués", "Temps total vu par Discord, et date de la dernière partie. Cliquez pour voir le jeu.",
+               game_top, "minutes", game_types, "title", "Jeu", minutes_value) }}
+  </div>
+  <div class="col-xl-6">
+    {{ ranking("Où vous parlez", "Temps passé par salon vocal ou par conversation, et dernière session. Cliquez pour voir les sessions.",
+               voice_places, "minutes", voice_types, "context", "Sessions vocales", minutes_value) }}
+  </div>
+</div>
+
+{% if heatmap_max %}
+<div class="mb-4">
+  {{ m.heatmap_card(request, "Quand vous ouvrez Discord",
+                    "Ouvertures de l'appli par jour de la semaine et heure (UTC). Cliquez sur une case pour les voir.",
+                    heatmap, heatmap_max, weekday_names, panel, "ouvertures",
+                    drill_params={'item_type': open_types}) }}
+</div>
+{% endif %}
+
+{% if emojis or commands %}
+<div class="row g-3 mb-4">
+  <div class="col-xl-6">
+    {{ ranking("Réactions" ~ ((" (" ~ (reaction_count | num) ~ ")") if reaction_count else ""),
+               "Les emojis que vous mettez en réaction. Cliquez pour voir où.",
+               emojis, "count", reaction_types, "title", "Réactions", count_value) }}
+  </div>
+  <div class="col-xl-6">
+    {{ ranking("Commandes de bots" ~ ((" (" ~ (command_count | num) ~ ")") if command_count else ""),
+               "Les commandes « / » que vous avez lancées. Cliquez pour les voir.",
+               commands, "count", command_types, "title", "Commandes", count_value) }}
+  </div>
+</div>
+{% endif %}
+
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/chart.umd.min.js"></script>
+<script>
+(function () {
+  var data = {{ dashboard | tojson }};
+  var source = {{ platform.key | tojson }};
+  var voiceTypes = {{ voice_types | tojson }};
+  if (!data.sessions) { return; }
+
+  TB.bar('voiceChart', {
+    labels: data.labels, series: data.series, stacked: true, kind: 'number',
+    drill: function (index) {
+      var range = data.ranges[index];
+      return {
+        url: TB.url('/p/' + source + '/panel', { item_type: voiceTypes, date_from: range[0], date_to: range[1] }),
+        title: 'Sessions vocales',
+        subtitle: data.labels[index],
+      };
+    },
+  });
+})();
+</script>
+{% endblock %}

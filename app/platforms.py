@@ -11,9 +11,9 @@ from typing import Iterable, List
 
 from app import importers
 from app.stats import (
-    CAREER_ITEM_TYPES, DISH_VIEW_TYPES, FORMULA_VIEW_TYPES, LIBRARY_VIEW_TYPES, MUSIC_VIEW_TYPES, NETWORK_ITEM_TYPES,
-    PURCHASE_LINE_ITEM_TYPES, READING_ITEM_TYPES, RIDE_ITEM_TYPES, TRAVEL_ITEM_TYPES, USAGE_VIEW_TYPES,
-    VIDEO_ITEM_TYPES,
+    CAREER_ITEM_TYPES, DISH_VIEW_TYPES, FORMULA_VIEW_TYPES, GAMING_VIEW_TYPES, LIBRARY_VIEW_TYPES, MUSIC_VIEW_TYPES,
+    NETWORK_ITEM_TYPES, PURCHASE_LINE_ITEM_TYPES, READING_ITEM_TYPES, RIDE_ITEM_TYPES, TRAVEL_ITEM_TYPES,
+    USAGE_VIEW_TYPES, VIDEO_ITEM_TYPES,
 )
 
 
@@ -91,6 +91,12 @@ _PLATFORMS = {
         "Compte › Confidentialité › Demander vos données personnelles",
         "export.airbnb",
     ),
+    # Discord's blurple, light enough to read in both themes.
+    "discord": Platform(
+        "discord", "Discord", "bi-discord", "#5865f2",
+        "Paramètres › Données et confidentialité › Demander toutes mes données",
+        "export.discord",
+    ),
 }
 
 # Shown greyed out, as coming next, until an import module reads their export.
@@ -141,6 +147,7 @@ VIDEO = View("video", "Vidéo", "bi-play-btn", "/video", "view.video")
 MUSIC = View("music", "Musique", "bi-music-note-beamed", "/music", "view.music")
 RIDES = View("rides", "Courses", "bi-car-front", "/rides", "view.rides")
 TRAVEL = View("travel", "Voyages", "bi-globe-europe-africa", "/travel", "view.travel")
+GAMING = View("gaming", "Jeux & vocal", "bi-controller", "/gaming", "view.gaming")
 LIBRARY = View("library", "Bibliothèque", "bi-bookshelf", "/library", "view.library")
 USAGE = View("usage", "Usages", "bi-compass", "/usage", "view.usage")
 ACTIVITY = View("activity", "Activité", "bi-activity", "/activity", "view.activity")
@@ -173,6 +180,8 @@ def available_views(item_types: Iterable[str]) -> List[View]:
         views.append(RIDES)
     if types & set(TRAVEL_ITEM_TYPES):
         views.append(TRAVEL)
+    if types & set(GAMING_VIEW_TYPES):
+        views.append(GAMING)
     if types & set(LIBRARY_VIEW_TYPES):
         views.append(LIBRARY)
     if types & set(USAGE_VIEW_TYPES):

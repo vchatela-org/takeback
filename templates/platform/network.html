@@ -5,6 +5,9 @@
 {% set d = dashboard %}
 {% set lost_roles = roles | selectattr('lost', 'ne', none) | list %}
 {% set undated = roles | sum(attribute='undated') %}
+{#- An export that dates none of its relationships (Discord's friends):
+    no growth curve nor timeline to draw, the lists themselves are the page. -#}
+{% set any_dated = (roles | sum(attribute='count')) > undated %}
 
 {% block content %}
 {% include "platform/_header.html" %}
@@ -26,6 +29,7 @@
 </div>
 
 <div class="row g-3 mb-4">
+  {% if any_dated %}
   <div class="col-xl-7">
     {{ m.chart_card("growthChart", "Taille du réseau",
                     hint="Réseau actuel (dernier export), compté à partir de la date de chaque relation : les comptes partis entre-temps n'y figurent pas"
@@ -33,7 +37,33 @@
                          ~ ". Cliquez sur un point pour voir les relations ajoutées à ce moment-là.",
                     height=340, values_toggle=True, values_on=True) }}
   </div>
-  <div class="col-xl-5 d-flex flex-column gap-3">
+  {% endif %}
+  <div class="{{ 'col-xl-5' if any_dated else 'col-12' }} d-flex flex-column gap-3">
+    {% if roles %}
+    {% set top_count = roles | map(attribute='count') | max %}
+    <div class="card chart-card">
+      <div class="card-body">
+        <div class="chart-head">
+          <div>
+            <h2 class="chart-title">Vos listes</h2>
+            <p class="chart-hint">Dans le dernier export{% if not any_dated %} (l'export ne date pas les relations){% endif %}. Cliquez pour voir les personnes.</p>
+          </div>
+        </div>
+        <ol class="rank-list">
+          {% for r in roles %}
+          <li>
+            <a class="rank-row" href="#" data-drill-url="/p/{{ platform.key }}/network/panel?group=members&role={{ r.role }}"
+               data-drill-title="{{ r.label }}" data-drill-subtitle="{{ r.count | num }} · dernier export">
+              <span class="rank-label">{{ r.label }}</span>
+              <span class="num fw-semibold">{{ r.count | num }}</span>
+              <span class="rank-bar"><span style="width: {{ (r.count / top_count * 100) if top_count else 0 }}%"></span></span>
+            </a>
+          </li>
+          {% endfor %}
+        </ol>
+      </div>
+    </div>
+    {% endif %}
     {% if reciprocity %}
     {% set top_count = reciprocity | map(attribute='count') | max %}
     <div class="card chart-card">
@@ -104,6 +134,7 @@
 </div>
 {% endif %}
 
+{% if any_dated %}
 <div class="mb-4">
   {% if d.total_events %}
   {{ m.chart_card("timelineChart", "Relations dans le temps, par type",
@@ -118,6 +149,7 @@
   </div>
   {% endif %}
 </div>
+{% endif %}
 {% endblock %}
 
 {% block scripts %}

@@ -849,6 +849,68 @@ def rides(
 
 
 # ────────────────────────────────────────────────
+# Jeux & vocal (Discord): games, voice channels and calls, app openings,
+# reactions and bot commands
+# ────────────────────────────────────────────────
+
+@router.get("/gaming", response_class=HTMLResponse)
+def gaming(
+    source: str, request: Request,
+    granularity: str = "month", date_from: Optional[str] = None, date_to: Optional[str] = None,
+    include_1970: bool = False,
+    db: Session = Depends(get_db),
+):
+    ctx = _page(request, db, source, "gaming", include_1970)
+    if ctx is None:
+        return _to_overview(source)
+    granularity = _granularity(granularity)
+    period = (parse_date(date_from), parse_date(date_to, end_of_day=True))
+
+    def rows(item_types):
+        return crud.get_dashboard_rows(db, source, item_types, include_1970=include_1970)
+
+    all_voice = rows(stats.VOICE_ITEM_TYPES)
+    voice = stats.in_period(all_voice, *period)
+    games = stats.build_game_ranking(stats.in_period(rows(stats.GAME_ITEM_TYPES), *period))
+    opens = stats.in_period(rows(stats.APP_OPEN_ITEM_TYPES), *period)
+    reactions = stats.in_period(rows(stats.REACTION_ITEM_TYPES), *period)
+    commands = stats.in_period(rows(stats.BOT_COMMAND_ITEM_TYPES), *period)
+    streams = stats.in_period(rows(stats.STREAM_ITEM_TYPES), *period)
+    dashboard = stats.build_voice_dashboard(voice, granularity)
+    game_minutes = sum(g["minutes"] for g in games)
+    heatmap = stats.build_music_heatmap(opens)
+
+    ctx.update(_period_context(date_from, date_to, _years_of(all_voice)))
+    ctx.update({
+        "granularity": granularity,
+        "dashboard": dashboard,
+        "games": games,
+        "game_top": games[:12],
+        "game_minutes_label": stats.format_duration_minutes(game_minutes),
+        "voice_minutes_label": stats.format_duration_minutes(dashboard["total_minutes"]),
+        "call_minutes_label": stats.format_duration_minutes(dashboard["call_minutes"]),
+        "voice_places": stats.build_voice_ranking(voice, limit=12),
+        "voice_days": len(stats.video_days(voice)),
+        "stream_count": len(streams),
+        "open_count": len(opens),
+        "open_devices": stats.build_count_ranking(opens, lambda row, fields: fields.get("Appareil"), limit=None),
+        "emojis": stats.build_count_ranking(reactions, lambda row, fields: row[4], limit=12),
+        "reaction_count": len(reactions),
+        "commands": stats.build_count_ranking(commands, lambda row, fields: row[4], limit=10),
+        "command_count": len(commands),
+        "heatmap": heatmap,
+        "heatmap_max": max((max(row) for row in heatmap), default=0),
+        "weekday_names": stats.WEEKDAY_NAMES_FR,
+        "game_types": stats.GAME_ITEM_TYPES,
+        "voice_types": stats.VOICE_ITEM_TYPES,
+        "open_types": stats.APP_OPEN_ITEM_TYPES,
+        "reaction_types": stats.REACTION_ITEM_TYPES,
+        "command_types": stats.BOT_COMMAND_ITEM_TYPES,
+    })
+    return templates.TemplateResponse(request, "platform/gaming.html", ctx)
+
+
+# ────────────────────────────────────────────────
 # Voyages (Booking.com, Airbnb): where, how long, how far ahead, and what was
 # searched
 # ────────────────────────────────────────────────
@@ -1152,6 +1214,12 @@ def messaging(
         all_rows, me, granularity, parse_date(date_from), parse_date(date_to, end_of_day=True),
     )
     medians = dashboard["reply_medians"]
+    sent_only = _sent_messages_only(source)
+    if sent_only:
+        # No received message to draw: their series would be an empty
+        # legend entry on every chart.
+        for series_holder in (dashboard, dashboard["top_threads"]):
+            series_holder["series"] = [s for s in series_holder["series"] if s["keys"] != ["received"]]
 
     ctx.update(_period_context(date_from, date_to, _years_of(all_rows)))
     ctx.update({
@@ -1164,8 +1232,14 @@ def messaging(
         "reply_median_received": stats.format_delay(medians["received"]),
         "reply_window_hours": int(stats.REPLY_WINDOW.total_seconds() // 3600),
         "weekday_names": stats.WEEKDAY_NAMES_FR,
+        "sent_only": sent_only,
     })
     return templates.TemplateResponse(request, "platform/messaging.html", ctx)
+
+
+def _sent_messages_only(source: str) -> bool:
+    importer = importers.get(source)
+    return bool(importer and importer.sent_messages_only)
 
 
 @router.get("/messaging/panel", response_class=HTMLResponse)
@@ -1292,12 +1366,15 @@ def network_panel(
     include_1970: bool = False,
     db: Session = Depends(get_db),
 ):
-    """Accounts behind a network figure: a reciprocity group, the accounts
-    that left one of the lists since an earlier export (most recently seen
-    first), or the connections working at one company."""
+    """Accounts behind a network figure: a whole list (group="members"), a
+    reciprocity group, the accounts that left one of the lists since an
+    earlier export (most recently seen first), or the connections working at
+    one company."""
     _rows, snapshot = _network_snapshot(db, source, include_1970)
     people: list = []
-    if group == "company" and company:
+    if group == "members":
+        people = stats.sort_people(list((snapshot.get(role) or {}).get("members", {}).values()))
+    elif group == "company" and company:
         people = stats.sort_people(stats.company_people(snapshot, company))
     elif group == "lost":
         lost = snapshot.get(role, {}).get("lost") or {}
