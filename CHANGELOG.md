@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.13.0](https://github.com/vchatela-org/takeback/compare/v1.12.0...v1.13.0) (2026-12-05)
+
+
+### Features
+
+* **discord:** import Discord's data package, Jeux & vocal tab ([#92](https://github.com/vchatela-org/takeback/issues/92)) ([114359a](https://github.com/vchatela-org/takeback/commit/114359a035e161cc1cff9e6bb84d2011ee9e0a7e))
+
+
+### Bug Fixes
+
+* **anonymize:** stream JSON Lines files and skip huge ones instead of… ([#91](https://github.com/vchatela-org/takeback/issues/91)) ([ea7740b](https://github.com/vchatela-org/takeback/commit/ea7740b3b49677d415cdfc0cbb7449d0cd7539d0))
+
 ## [1.12.0](https://github.com/vchatela-org/takeback/compare/v1.11.0...v1.12.0) (2026-12-02)
 
 
