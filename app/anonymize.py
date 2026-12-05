@@ -23,6 +23,7 @@ import base64
 import csv
 import io
 import json
+import logging
 import random
 import re
 import zipfile
@@ -32,8 +33,10 @@ from typing import Any, Optional
 
 from faker import Faker
 
-from app.database import anonymized_artifact
+from app.database import anonymized_artifact, anonymized_dir
 from app.importers import airbnb, aliexpress, booking, linkedin, netflix, uber, xlsx, zalando
+
+logger = logging.getLogger(__name__)
 
 # Field names (lowercased) whose string value is a person's name-like identity.
 NAME_KEYS = {
@@ -93,6 +96,20 @@ _EMAIL_KEY_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
 PLACEHOLDER_MEDIA_BYTES = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 )
+
+# Above this size a .json or .csv file is not read whole: the text, its parsed
+# objects and their rewritten copy would all sit in memory at once, several
+# times the file's size. Discord's analytics files run to gigabytes; read whole,
+# a single one drove the app past 9 GB and took its host down with it.
+MAX_IN_MEMORY_FILE_BYTES = 128 * 1024 * 1024
+# A JSON Lines file (one JSON object per line, under a .json name: Discord's
+# Activity/Activité events) is rewritten one line at a time, and only its
+# first lines are kept: a sample is what an anonymized copy is for, and the
+# rest would only make the archive huge.
+MAX_JSON_LINES = 5000
+# The longest first line read to tell JSON Lines from a regular JSON document:
+# a minified document is one huge line, and must not be read whole to find out.
+_MAX_JSON_LINE_BYTES = 1024 * 1024
 
 MEDIA_EXTENSIONS = {
     ".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic",
@@ -653,11 +670,66 @@ def _new_relpath(anonymizer: Anonymizer, paths: PathAnonymizer, rel: str, source
     return new_rel
 
 
+class FileTooLarge(Exception):
+    """A file over MAX_IN_MEMORY_FILE_BYTES that cannot be rewritten line by
+    line: it is left empty, and the warnings say so."""
+
+
+def _is_json_lines(path: Path) -> bool:
+    """A file whose first two lines are each a JSON object on its own. A
+    regular, indented document opens with a lone "{" or "[", which is not one;
+    a minified one is a single line, longer than a line is allowed to be."""
+    with open(path, "rb") as f:
+        for _ in range(2):
+            line = f.readline(_MAX_JSON_LINE_BYTES)
+            if not line.endswith(b"\n") and len(line) >= _MAX_JSON_LINE_BYTES:
+                return False
+            try:
+                if not isinstance(json.loads(line), dict):
+                    return False
+            except ValueError:
+                return False
+    return True
+
+
+def _anonymize_json_lines(zf: zipfile.ZipFile, anonymizer: Anonymizer, path: Path, new_rel: str) -> Optional[str]:
+    """Rewrite a JSON Lines file one line at a time, keeping its first
+    MAX_JSON_LINES lines. Returns a note when lines were left out."""
+    kept = total = 0
+    with open(path, "r", encoding="utf-8", errors="replace") as src, \
+            zf.open(new_rel, "w", force_zip64=True) as out:
+        for line in src:
+            if not line.strip():
+                continue
+            total += 1
+            if kept >= MAX_JSON_LINES:
+                continue  # still counted, for the note
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            out.write((json.dumps(anonymizer.walk("", record), ensure_ascii=False) + "\n").encode("utf-8"))
+            kept += 1
+    if total > kept:
+        return f"{new_rel}: {kept} premières lignes gardées sur {total}"
+    return None
+
+
 def _anonymize_one_file(zf: zipfile.ZipFile, anonymizer: Anonymizer, paths: PathAnonymizer, root: Path, path: Path,
-                        source_key: Optional[str] = None) -> None:
+                        source_key: Optional[str] = None) -> Optional[str]:
+    """Write `path`'s anonymized copy into `zf`. Returns a note when the copy
+    is only part of the file (see _anonymize_json_lines)."""
     rel = path.relative_to(root).as_posix()
     new_rel = _new_relpath(anonymizer, paths, rel, source_key)
     suffix = path.suffix.lower()
+
+    if suffix == ".json" and _is_json_lines(path):
+        return _anonymize_json_lines(zf, anonymizer, path, new_rel)
+
+    if suffix in (".json", ".csv") and path.stat().st_size > MAX_IN_MEMORY_FILE_BYTES:
+        raise FileTooLarge(
+            f"{path.stat().st_size // (1024 * 1024)} Mo, trop gros pour être anonymisé en mémoire : laissé vide"
+        )
 
     if suffix == ".json":
         try:
@@ -734,7 +806,9 @@ def anonymize_export(root: Path, dest_zip: Path, source_key: Optional[str] = Non
             if path.is_dir():
                 continue
             try:
-                _anonymize_one_file(zf, anonymizer, paths, root, path, source_key)
+                note = _anonymize_one_file(zf, anonymizer, paths, root, path, source_key)
+                if note:
+                    failures.append(note)
             except Exception as exc:
                 rel = path.relative_to(root).as_posix()
                 failures.append(f"{rel}: {exc}")
@@ -776,6 +850,33 @@ def run_anonymize_job(batch_id: int, extract_dir: Path, source_key: Optional[str
         error.write_text(traceback.format_exc()[-4000:], encoding="utf-8")
     finally:
         building.unlink(missing_ok=True)
+
+
+INTERRUPTED_ANONYMIZE = ("L'anonymisation a été interrompue par un redémarrage de l'application "
+                         "(sur un très gros export, souvent faute de mémoire). Vous pouvez la relancer.")
+
+
+def recover_interrupted_jobs() -> int:
+    """Run once at startup, like processing.recover_interrupted_imports: an
+    anonymization runs in a background task of this process, so a `.building`
+    marker left on disk is one a restart (a redeploy, a crash) cut off. Left
+    there, the page would show "en cours" and poll forever, with no way to
+    start it again. It becomes an error instead. Returns how many were."""
+    recovered = 0
+    try:
+        for building in anonymized_dir().glob("*.building"):
+            batch_id = building.name[: -len(".building")]
+            if not batch_id.isdigit():
+                continue
+            anonymized_artifact(int(batch_id), ".zip.tmp").unlink(missing_ok=True)
+            anonymized_artifact(int(batch_id), ".error").write_text(INTERRUPTED_ANONYMIZE, encoding="utf-8")
+            building.unlink(missing_ok=True)
+            logger.warning("Anonymization of batch %s was cut off by a restart: marked interrupted", batch_id)
+            recovered += 1
+    except Exception:
+        # Never keep the app from starting over this.
+        logger.exception("Could not recover the anonymizations interrupted by a restart")
+    return recovered
 
 
 def get_state(batch_id: int) -> str:
