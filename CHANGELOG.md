@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.13.1](https://github.com/vchatela-org/takeback/compare/v1.13.0...v1.13.1) (2026-12-08)
+
+
+### Dependencies
+
+* bump faker from 40.63.0 to 40.69.0 ([#98](https://github.com/vchatela-org/takeback/issues/98)) ([1aeb7f4](https://github.com/vchatela-org/takeback/commit/1aeb7f4b5e0cfa469cd24c3f71396fe5d1d2996c))
+* bump fastapi from 0.165.0 to 0.165.1 ([#94](https://github.com/vchatela-org/takeback/issues/94)) ([b3504c0](https://github.com/vchatela-org/takeback/commit/b3504c001b0e14c571b5a9171b3dd9a5abe7e318))
+* bump lxml from 6.2.0 to 6.2.1 ([#95](https://github.com/vchatela-org/takeback/issues/95)) ([93455f3](https://github.com/vchatela-org/takeback/commit/93455f3605e2af9ef498d4bb886c925ba3e69157))
+* bump sqlalchemy from 2.1.9 to 2.1.10 ([#96](https://github.com/vchatela-org/takeback/issues/96)) ([3de4170](https://github.com/vchatela-org/takeback/commit/3de4170da4d10ab27ea4ebd822ec5bdbda5ec183))
+* bump uvicorn from 0.54.0 to 0.55.0 ([#97](https://github.com/vchatela-org/takeback/issues/97)) ([0baf587](https://github.com/vchatela-org/takeback/commit/0baf587eae3004d7fb84586d87877a5239d20ca1))
+
 ## [1.13.0](https://github.com/vchatela-org/takeback/compare/v1.12.0...v1.13.0) (2026-12-05)
 
 
