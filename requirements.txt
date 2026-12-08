@@ -8,4 +8,4 @@ python-multipart==0.0.34
 aiofiles==25.1.0
 faker==40.63.0
 beautifulsoup4==4.15.0
-lxml==6.2.0
+lxml==6.2.1
