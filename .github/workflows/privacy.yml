@@ -74,18 +74,21 @@ jobs:
       # without a paid licence key. The scanner itself is free: run the binary
       # and skip the wrapper.
       # Pinned deliberately — Dependabot does not watch this, so bump it by hand.
-      # When bumping, take GITLEAKS_SHA256 from the release's
-      # gitleaks_<version>_checksums.txt (the linux_x64 line).
+      # The tarball is verified against the release's own checksums file, so a
+      # bump only needs the version changed.
       - name: Install gitleaks
         env:
+          # renovate: datasource=github-releases depName=gitleaks/gitleaks
           GITLEAKS_VERSION: 8.30.1
-          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
         run: |
+          set -euo pipefail
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
           tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          curl -sSfL -o "$RUNNER_TEMP/$tarball" \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${tarball}"
-          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$tarball" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/$tarball" -C /usr/local/bin gitleaks
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o "$tarball" "$base/$tarball"
+          curl -sSfL -o checksums.txt "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          grep "  ${tarball}\$" checksums.txt | sha256sum -c -
+          tar -xzf "$tarball" -C /usr/local/bin gitleaks
           gitleaks version
 
       - name: Scan full history
