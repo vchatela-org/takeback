@@ -18,7 +18,7 @@ jobs:
     name: privacy deny-list
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0   # the history scan needs every blob
 
@@ -66,21 +66,29 @@ jobs:
     name: gitleaks
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       # The official gitleaks ACTION refuses to run for organization accounts
       # without a paid licence key. The scanner itself is free: run the binary
       # and skip the wrapper.
-      # Pinned deliberately — Dependabot does not watch this, so bump it by hand.
+      # The version comes from .github/tools/gitleaks/Dockerfile, which exists
+      # only so Dependabot proposes bumps. The tarball is verified against the
+      # release's own checksums file, so a bump needs no hash edit.
       - name: Install gitleaks
-        env:
-          GITLEAKS_VERSION: 8.30.1
         run: |
-          curl -sSfL \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
-            | tar -xz -C /usr/local/bin gitleaks
+          set -euo pipefail
+          GITLEAKS_VERSION="$(sed -nE 's/^FROM [^:]+:v([0-9.]+)@.*/\1/p' .github/tools/gitleaks/Dockerfile)"
+          [[ -n "$GITLEAKS_VERSION" ]] || { echo "::error::no gitleaks version in .github/tools/gitleaks/Dockerfile"; exit 1; }
+          echo "gitleaks ${GITLEAKS_VERSION}"
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o "$tarball" "$base/$tarball"
+          curl -sSfL -o checksums.txt "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          grep "  ${tarball}\$" checksums.txt | sha256sum -c -
+          tar -xzf "$tarball" -C /usr/local/bin gitleaks
           gitleaks version
 
       - name: Scan full history
@@ -101,7 +109,7 @@ jobs:
     # it, and fails if the scan accepts it. Nothing offending is ever committed
     # here: the string is generated at run time and the worktree is removed.
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: The deny-list must refuse the former name
         run: |
