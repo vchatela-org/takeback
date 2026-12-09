@@ -47,7 +47,27 @@ updates:
     commit-message:
       prefix: "deps"
 
-  # Actions used by the workflows in this repo.
+  # Images in docker-compose.yml. Today the only service is built locally
+  # (`build: .`), so this is a no-op until an image: line is added; pin any
+  # such image tag + digest and Dependabot keeps both current.
+  - package-ecosystem: docker-compose
+    directory: /
+    cooldown:
+      default-days: 2
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Paris
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - docker
+    commit-message:
+      prefix: "chore"
+
+  # Actions used by the workflows in this repo. Each `uses:` is pinned to a
+  # commit SHA with its tag as a comment; Dependabot updates both.
   - package-ecosystem: github-actions
     directory: /
     cooldown:
