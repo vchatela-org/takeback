@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.13.2](https://github.com/vchatela-org/takeback/compare/v1.13.1...v1.13.2) (2026-12-10)
+
+
+### Dependencies
+
+* bump fastapi from 0.165.1 to 0.165.2 ([#101](https://github.com/vchatela-org/takeback/issues/101)) ([ebb0ca8](https://github.com/vchatela-org/takeback/commit/ebb0ca8841dc6f3fc8f258f47a6881488f54ca86))
+* bump pydantic-settings from 2.16.3 to 2.16.4 ([#103](https://github.com/vchatela-org/takeback/issues/103)) ([268c844](https://github.com/vchatela-org/takeback/commit/268c8448035ae650080b201aafc35d62e836af24))
+* bump uvicorn from 0.55.0 to 0.56.0 ([#102](https://github.com/vchatela-org/takeback/issues/102)) ([f8b0583](https://github.com/vchatela-org/takeback/commit/f8b0583ecb19473547ef1f30b15d2b941cedfa36))
+
 ## [1.13.1](https://github.com/vchatela-org/takeback/compare/v1.13.0...v1.13.1) (2026-12-08)
 
 
