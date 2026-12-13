@@ -368,6 +368,17 @@ their types), a test, a release. `GET /api/sync/influxdb/preview?measurement=…
 shows the points before any push. A new database also needs its datasource on
 the Grafana side (one InfluxQL source per database).
 
+## Contributing
+
+Run the suite with `python -m pytest -q` (CI runs it on the Python version
+pinned in the `Dockerfile`).
+
+Pull requests opened by automation in this repository are authored by
+**`vchatela-homelab-agents-org[bot]`**, the GitHub App the owner has installed
+on the `vchatela-org` organisation. The bot is a distinct author from the
+maintainer who owns every path (`.github/CODEOWNERS`), so agent work goes
+through the normal `main: review by owner` ruleset: the maintainer reviews and
+approves, and no bypass is needed.
 
 ## Credits
 
