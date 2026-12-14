@@ -3,8 +3,8 @@
 Doctolib has no download button for patients: the export is asked for through
 its support's contact form ("Demande liée au compte", then "I want an export
 of my personal data"), and arrives by e-mail as a zip, sometimes encrypted
-(AES) with a password sent separately -- such a zip is to be decrypted before
-it is imported. Inside, one `private_data_export_<account id>/` folder:
+(AES) with a password sent separately -- the import form asks for it, and the
+extraction decrypts the zip with it (app/limits.py). Inside, one `private_data_export_<account id>/` folder:
 
 | File | Becomes |
 |---|---|

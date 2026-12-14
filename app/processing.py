@@ -35,7 +35,7 @@ def notify_platform_changed(source: Optional[str]) -> None:
             logger.exception("Platform-changed hook failed for %s", source)
 
 
-def process_import(batch_id: int, upload_paths: List[Path]) -> None:
+def process_import(batch_id: int, upload_paths: List[Path], password: Optional[str] = None) -> None:
     """Runs in a FastAPI BackgroundTask: extract every uploaded zip into the
     SAME directory, detect the source module, parse the merged tree into
     Item/MediaFile rows, and update the batch status throughout so the UI
@@ -44,9 +44,14 @@ def process_import(batch_id: int, upload_paths: List[Path]) -> None:
     Large exports (Facebook in particular) get split into several numbered
     zips that only form a complete export once extracted together -- so a
     batch is always "one or more zips extracted into one tree", never
-    processed one zip at a time."""
+    processed one zip at a time.
+
+    `password` decrypts an encrypted export (Doctolib's). It lives only in
+    this call: an import missing it, or given a wrong one, stops with its zips
+    kept, and its page asks for the password to resume from them."""
     db = SessionLocal()
     extract_dir = batch_extract_dir(batch_id)
+    keep_uploads = False
     try:
         batch = db.get(ImportBatch, batch_id)
         batch.status = ImportStatus.extracting
@@ -59,7 +64,16 @@ def process_import(batch_id: int, upload_paths: List[Path]) -> None:
                 logger.info("Extracting %s (%d bytes on disk)", upload_path.name, size)
             # Bounded, and every member's target path checked to be inside
             # extract_dir: see app/limits.py for why not `extractall`.
-            limits.extract_archive(upload_paths, extract_dir)
+            limits.extract_archive(upload_paths, extract_dir, password=password)
+        except limits.ArchivePasswordError as exc:
+            logger.info("Batch %s: encrypted archive, %s", batch_id,
+                        "wrong password" if password else "no password given")
+            keep_uploads = True
+            shutil.rmtree(extract_dir, ignore_errors=True)
+            batch.status = ImportStatus.error
+            batch.error_message = str(exc)
+            db.commit()
+            return
         except zipfile.BadZipFile:
             batch.status = ImportStatus.error
             batch.error_message = "Un des fichiers n'est pas une archive .zip valide."
@@ -88,8 +102,9 @@ def process_import(batch_id: int, upload_paths: List[Path]) -> None:
             batch.error_message = str(exc)[:2000]
             db.commit()
     finally:
-        for upload_path in upload_paths:
-            upload_path.unlink(missing_ok=True)
+        if not keep_uploads:
+            for upload_path in upload_paths:
+                upload_path.unlink(missing_ok=True)
         db.close()
 
 
@@ -143,8 +158,10 @@ def reanalyze_import(batch_id: int) -> None:
             db.close()
 
 
-def resume_import(batch_id: int) -> None:
+def resume_import(batch_id: int, password: Optional[str] = None) -> None:
     """Start an interrupted import over from the zips it had received.
+
+    Also how an encrypted import goes on once its password is given.
 
     process_import deletes the uploaded zips only once it ends, so an import
     cut off by a restart still has them on disk. Its extraction may be
@@ -164,7 +181,7 @@ def resume_import(batch_id: int) -> None:
     finally:
         db.close()
     shutil.rmtree(batch_extract_dir(batch_id), ignore_errors=True)
-    process_import(batch_id, upload_paths)
+    process_import(batch_id, upload_paths, password=password)
 
 
 INTERRUPTED_RESUME = ("L'import a été interrompu par un redémarrage de l'application. "
