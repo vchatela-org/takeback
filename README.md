@@ -103,12 +103,18 @@ re-analysis can simply be run again.
 
 1. On the **Imports** page, drop the `.zip` archive downloaded from Amazon,
    Facebook, Instagram (JSON format), Google Takeout, LinkedIn, Seazon, Zalando,
-   Reddit, AliExpress, Netflix, Uber, Booking.com, Airbnb, Discord or Doctolib (Doctolib
-   e-mails its export as an encrypted zip: decrypt it first). For an export split across several zips (common for Facebook on
+   Reddit, AliExpress, Netflix, Uber, Booking.com, Airbnb, Discord or Doctolib. For an export split across several zips (common for Facebook on
    large accounts), select them all at once: each file is sent in its own
    request (rather than one multi-gigabyte bundle) via `/imports/start` →
    `/imports/{id}/upload-file` × N → `/imports/{id}/finalize`, so nothing
    depends on a single very large upload that could hit a network limit.
+   An **encrypted archive** (Doctolib e-mails its export as an AES zip, the
+   password in a separate message) takes its password in the form's
+   *Mot de passe de l'archive* field, sent with `/finalize` (or as the
+   `password` form field of `POST /api/imports/`). Forgotten or mistyped, the
+   import stops with its zips kept, and its page asks for the password to
+   resume from them. The password only reaches the extraction: it is never
+   stored or logged.
 2. The app extracts the archive (every zip merged into one directory),
    detects the matching import module automatically, then parses the content in
    a background job (the status updates live on the import's page).

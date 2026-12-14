@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import List, Optional
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, Request, UploadFile, File, BackgroundTasks, HTTPException
+from fastapi import APIRouter, Depends, Request, UploadFile, File, Form, BackgroundTasks, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, FileResponse
 from sqlalchemy.orm import Session
 
@@ -127,6 +127,7 @@ async def upload_import(
     request: Request,
     background_tasks: BackgroundTasks,
     files: List[UploadFile] = File(...),
+    password: Optional[str] = Form(None),
     db: Session = Depends(get_db),
 ):
     """Legacy single-request path: every file in one multipart POST. Kept for
@@ -162,7 +163,7 @@ async def upload_import(
         logger.info("Saved upload %r -> %s (%d bytes on disk)", file.filename, upload_path.name, written)
 
     logger.info("Batch %s: %d file(s) saved, handing off to background processing", batch_id, len(upload_paths))
-    background_tasks.add_task(processing.process_import, batch_id, upload_paths)
+    background_tasks.add_task(processing.process_import, batch_id, upload_paths, password or None)
     return RedirectResponse(f"/imports/{batch_id}", status_code=303)
 
 
@@ -213,9 +214,13 @@ async def upload_one_file(batch_id: int, file: UploadFile = File(...), db: Sessi
 
 
 @router.post("/imports/{batch_id}/finalize")
-def finalize_import(batch_id: int, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+def finalize_import(batch_id: int, background_tasks: BackgroundTasks,
+                    password: Optional[str] = Form(None), db: Session = Depends(get_db)):
     """All files for this batch have been uploaded one by one -- pick them up
-    from disk by their batch-id prefix and start extraction/parsing."""
+    from disk by their batch-id prefix and start extraction/parsing.
+
+    `password` is an encrypted export's (Doctolib's): sent with this last
+    request, it is handed to the background task and kept nowhere."""
     batch = crud.get_batch(db, batch_id)
     if not batch:
         raise HTTPException(status_code=404, detail="Import introuvable")
@@ -225,7 +230,7 @@ def finalize_import(batch_id: int, background_tasks: BackgroundTasks, db: Sessio
         raise HTTPException(status_code=400, detail="Aucun fichier reçu pour cet import")
 
     logger.info("Batch %s: finalizing with %d file(s) on disk", batch.id, len(upload_paths))
-    background_tasks.add_task(processing.process_import, batch_id, upload_paths)
+    background_tasks.add_task(processing.process_import, batch_id, upload_paths, password or None)
     return {"status": "started", "batch_id": batch_id}
 
 
@@ -257,6 +262,7 @@ def batch_detail(batch_id: int, request: Request, db: Session = Depends(get_db))
             "batch": batch, "batch_id": batch.id, "batch_stats": batch_stats,
             "state": anonymize.get_state(batch.id), "categories": categories,
             "has_extracted_files": has_extracted_files, "can_resume": can_resume,
+            "needs_password": can_resume and batch.error_message in limits.PASSWORD_MESSAGES,
             "anonymize_error": anonymize.get_error_detail(batch.id),
             "anonymize_warnings": anonymize.get_warnings(batch.id),
         },
@@ -287,9 +293,11 @@ def reanalyze(batch_id: int, background_tasks: BackgroundTasks, db: Session = De
 
 
 @router.post("/imports/{batch_id}/resume")
-def resume(batch_id: int, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+def resume(batch_id: int, background_tasks: BackgroundTasks,
+           password: Optional[str] = Form(None), db: Session = Depends(get_db)):
     """Start over an import a restart cut off, from the zips it had
-    received (see processing.recover_interrupted_imports)."""
+    received (see processing.recover_interrupted_imports) -- or an encrypted
+    one, with the password its page asked for."""
     batch = crud.get_batch(db, batch_id)
     if not batch:
         raise HTTPException(status_code=404, detail="Import introuvable")
@@ -301,7 +309,7 @@ def resume(batch_id: int, background_tasks: BackgroundTasks, db: Session = Depen
     batch.status = ImportStatus.extracting
     batch.error_message = None
     db.commit()
-    background_tasks.add_task(processing.resume_import, batch_id)
+    background_tasks.add_task(processing.resume_import, batch_id, password or None)
     return RedirectResponse(f"/imports/{batch.id}", status_code=303)
 
 
