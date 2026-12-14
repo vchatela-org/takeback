@@ -2,7 +2,7 @@
 
 Import, parse and browse the "download your data" exports the platforms give
 you (Facebook, Instagram, Google Takeout, Amazon, LinkedIn, Seazon, Zalando,
-Reddit, AliExpress, Netflix, Uber, Booking.com, Airbnb, Discord, and more to come) — a single self-hosted app.
+Reddit, AliExpress, Netflix, Uber, Booking.com, Airbnb, Discord, Doctolib, and more to come) — a single self-hosted app.
 
 ## Scope
 
@@ -20,7 +20,7 @@ Where a new source goes:
 
 | The source is... | It goes... | Examples |
 |---|---|---|
-| a platform's whole "your data" archive: many categories, text, made to be browsed | into Takeback, as an import module | Meta, Google Takeout, Amazon (Kindle and Audible included), LinkedIn, Seazon, Zalando, Reddit, AliExpress, Netflix, Uber, Booking.com, Airbnb, Discord, the Spotify export |
+| a platform's whole "your data" archive: many categories, text, made to be browsed | into Takeback, as an import module | Meta, Google Takeout, Amazon (Kindle and Audible included), LinkedIn, Seazon, Zalando, Reddit, AliExpress, Netflix, Uber, Booking.com, Airbnb, Discord, Doctolib, the Spotify export |
 | measurements to plot or cross-reference, from the source's API and/or its export file | into a dedicated sync tool, which writes to InfluxDB | Renpho, Whoop, MyTherapy, MyFitnessPal, Audiobookshelf (see [Tributary](https://github.com/vchatela-org/tributary)) |
 | a tool that already has its own storage and interface | nowhere: it stays as it is | garmin-grafana, Tautulli, Your Spotify |
 
@@ -103,7 +103,8 @@ re-analysis can simply be run again.
 
 1. On the **Imports** page, drop the `.zip` archive downloaded from Amazon,
    Facebook, Instagram (JSON format), Google Takeout, LinkedIn, Seazon, Zalando,
-   Reddit, AliExpress, Netflix, Uber, Booking.com, Airbnb or Discord. For an export split across several zips (common for Facebook on
+   Reddit, AliExpress, Netflix, Uber, Booking.com, Airbnb, Discord or Doctolib (Doctolib
+   e-mails its export as an encrypted zip: decrypt it first). For an export split across several zips (common for Facebook on
    large accounts), select them all at once: each file is sent in its own
    request (rather than one multi-gigabyte bundle) via `/imports/start` →
    `/imports/{id}/upload-file` × N → `/imports/{id}/finalize`, so nothing
@@ -191,6 +192,11 @@ index keys and folder names (`Messages/c<id>/`), so a message still finds its
 channel and server; dates are shifted in their own format; its vocabulary
 (event and channel types, platforms, locales), counts written as text and empty
 values are kept; channel, server and game names are replaced consistently.
+Doctolib's: the account's and the profiles' ids are replaced by the same fake
+ids in the folders named after them (`patient_<id>/`) and in `consents.csv`;
+statuses, specialties and consent names are kept; practitioners, motives and
+log sessions are replaced consistently; a log line's user agent loses the
+phone's model and its URL keeps only its route-shaped parts.
 
 The result is downloadable (`GET /imports/{id}/anonymize/download`) and can be
 shared (support, development, an AI assistant) without exposing your real data.
@@ -324,6 +330,10 @@ not pushed, like the other platforms'). Its stays go to `TravelStats` as
 `kind=rental`. A reservation names no place, so a stay has a country only
 when a search was made for its exact dates; the listing and the city stay in
 the app.
+
+Doctolib's appointments get no series of their own: like any dated item they
+are counted in `DigitalStats.item` (`item_type=doctolib_appointment`), and no
+practitioner, specialty, motive or patient leaves the app.
 
 Rules, all covered by `tests/test_influx_export.py`:
 

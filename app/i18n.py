@@ -90,6 +90,7 @@ CATALOGS: Dict[str, Dict[str, str]] = {
         "view.rides": "Courses",
         "view.travel": "Voyages",
         "view.gaming": "Jeux & vocal",
+        "view.appointments": "Rendez-vous",
 
         # Where to ask a platform for your export, shown on its page.
         "export.amazon": "Compte › Paramètres de confidentialité › Demander vos données",
@@ -101,6 +102,7 @@ CATALOGS: Dict[str, Dict[str, str]] = {
         "export.booking": "Mon compte › Paramètres de confidentialité › Demander vos données",
         "export.airbnb": "Compte › Confidentialité › Demander vos données personnelles",
         "export.discord": "Paramètres › Données et confidentialité › Demander toutes mes données",
+        "export.doctolib": "Contacter le support › Demande liée au compte › Demander l'export de mes données",
     },
     "en": {
         "a11y.close": "Close",
@@ -136,6 +138,7 @@ CATALOGS: Dict[str, Dict[str, str]] = {
         "view.rides": "Rides",
         "view.travel": "Travel",
         "view.gaming": "Games & voice",
+        "view.appointments": "Appointments",
 
         "export.amazon": "Account › Privacy settings › Request your data",
         "export.facebook": "Accounts Center › Download your information (JSON format)",
@@ -146,6 +149,7 @@ CATALOGS: Dict[str, Dict[str, str]] = {
         "export.booking": "My account › Privacy settings › Request your data",
         "export.airbnb": "Account › Privacy › Request your personal data",
         "export.discord": "Settings › Data & Privacy › Request all of my data",
+        "export.doctolib": "Contact support › Account-related request › Ask for an export of your data",
     },
 }
 
@@ -239,6 +243,13 @@ TYPE_LABELS: Dict[str, Dict[str, str]] = {
         "airbnb_wishlist_item": "Saved to a list",
         "airbnb_support_email": "Support e-mail",
         "airbnb_account": "Account",
+        # Doctolib.
+        "doctolib_appointment": "Appointment",
+        "doctolib_patient": "Patient profile",
+        "doctolib_health_reminder": "Prevention reminder",
+        "doctolib_health_record": "Health profile",
+        "doctolib_consent": "Consent",
+        "doctolib_visit": "Visit to Doctolib",
         # Discord.
         "discord_account": "Account",
         "discord_linked_account": "Linked account",

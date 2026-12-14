@@ -34,7 +34,7 @@ from typing import Any, Optional
 from faker import Faker
 
 from app.database import anonymized_artifact, anonymized_dir
-from app.importers import airbnb, aliexpress, booking, discord, linkedin, netflix, uber, xlsx, zalando
+from app.importers import airbnb, aliexpress, booking, discord, doctolib, linkedin, netflix, uber, xlsx, zalando
 
 logger = logging.getLogger(__name__)
 
@@ -559,7 +559,41 @@ def _uber_cell(anonymizer: Anonymizer, column: str, value: str) -> Optional[str]
     return None
 
 
-_CSV_CELL_RULES = {"netflix": _netflix_cell, "uber": _uber_cell}
+def _doctolib_cell(anonymizer: Anonymizer, column: str, value: str) -> Optional[str]:
+    """One cell of a Doctolib CSV, by what its column is
+    (doctolib.anonymization_kind); None leaves it to the generic CSV rule. A
+    practitioner, a motive or a session gets the same fake value throughout
+    the archive, so the anonymized copy still ranks appointments per
+    practitioner and cuts the log into the same visits; an account's or a
+    profile's id gets the fake id its folder gets."""
+    kind = doctolib.anonymization_kind(column)
+    if kind == "enum":
+        return value if doctolib.keeps_enum_value(value) else anonymizer._pseudo_text(value)
+    if kind == "first_name":
+        return anonymizer._remember("first_name:" + value.strip().casefold(), anonymizer._faker.first_name)
+    if kind == "last_name":
+        return anonymizer._remember("last_name:" + value.strip().casefold(), anonymizer._faker.last_name)
+    if kind == "label":
+        return anonymizer._remember("label:" + value.strip().casefold(),
+                                    lambda: anonymizer._faker.sentence(nb_words=3).rstrip("."))
+    if kind == "id":
+        return anonymizer._pseudo_id(value.strip())
+    if kind == "email":
+        return anonymizer._pseudo_contact("email", value)
+    if kind == "phone":
+        return anonymizer._pseudo_contact("phone", value)
+    if kind == "ip":
+        return anonymizer._pseudo_contact("ip_address", value)
+    if kind == "session":
+        return anonymizer._remember("session:" + value, lambda: anonymizer._faker.uuid4())
+    if kind == "user_agent":
+        return doctolib.anonymize_user_agent(value)
+    if kind == "url":
+        return doctolib.anonymize_url(value)
+    return None
+
+
+_CSV_CELL_RULES = {"netflix": _netflix_cell, "uber": _uber_cell, "doctolib": _doctolib_cell}
 
 # Returned by a JSON value rule for a value it leaves to the generic rules.
 _GENERIC = object()
@@ -720,7 +754,26 @@ def _discord_key(anonymizer: "Anonymizer", key: Any) -> Any:
     return key
 
 
-_JSON_VALUE_RULES = {"booking": _booking_value, "airbnb": _airbnb_value, "discord": _discord_value}
+def _doctolib_value(anonymizer: "Anonymizer", key: str, value: Any) -> Any:
+    """One value of Doctolib's JSON files (a profile's health profile and
+    reminders), by its key (doctolib.json_anonymization_kind): dates shifted,
+    the biological sex kept, a reminder's title replaced the same way
+    throughout; the rest (ids, any other text) left to the generic rules."""
+    kind = doctolib.json_anonymization_kind(key) if isinstance(key, str) else None
+    if kind is None or isinstance(value, (dict, list)) or value is None:
+        return _GENERIC
+    if kind == "date":
+        return anonymizer._jitter_timestamp(value)
+    if kind == "enum":
+        return value if isinstance(value, str) and len(value) <= 2 and value.isalpha() else anonymizer._pseudo_text(str(value))
+    if kind == "label" and isinstance(value, str):
+        return anonymizer._remember("label:" + value.strip().casefold(),
+                                    lambda: anonymizer._faker.sentence(nb_words=5).rstrip("."))
+    return _GENERIC
+
+
+_JSON_VALUE_RULES = {"booking": _booking_value, "airbnb": _airbnb_value, "discord": _discord_value,
+                     "doctolib": _doctolib_value}
 _JSON_KEY_RULES = {"discord": _discord_key}
 _DISCORD_DIR_RE = re.compile(r"^(c?)(\d{15,21})$")
 
@@ -775,6 +828,15 @@ def _new_relpath(anonymizer: Anonymizer, paths: PathAnonymizer, rel: str, source
         # member's id ("Shares_387121575.csv"): replaced like any identifier,
         # the same fake id on every file.
         new_rel = linkedin.MEMBER_ID_SUFFIX_RE.sub(lambda m: "_" + anonymizer._pseudo_id(m.group()[1:]), new_rel)
+    if source_key == "doctolib":
+        # private_data_export_<account id>/, patient_<profile id>/: the same
+        # fake id as in the files that name them (consents.csv).
+        parts = new_rel.split("/")
+        for i, part in enumerate(parts[:-1]):
+            match = doctolib.DIR_ID_RE.match(part)
+            if match:
+                parts[i] = match.group(1) + str(anonymizer._pseudo_id(match.group(2)))
+        new_rel = "/".join(parts)
     if source_key == "discord":
         # Messages/c<channel id>/, Servers/<server id>/: the same fake id as
         # in the files that name them.
