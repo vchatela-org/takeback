@@ -54,12 +54,12 @@ FILES = {
     f"{ROOT}/patient_2000002/appointments.csv": "\n".join([
         APPOINTMENT_HEADER,
         # Newest first, a future one at the end, as in the export.
-        "2022-06-10 14:45:00 +0200,2022-06-10 15:00:00 +0200,Alex,Martin,done,"
+        "2022-06-10 14:45:00 +0200,2022-06-10 15:00:00 +0200,Alex,Brightwater,done,"
         "Consultation générale,Médecin généraliste",
-        "2022-05-04 10:00:00 +0200,2022-05-04 10:15:00 +0200,Alex,MARTIN ,confirmed,"
+        "2022-05-04 10:00:00 +0200,2022-05-04 10:15:00 +0200,Alex,BRIGHTWATER ,confirmed,"
         "Suivi en vidéo,Médecin généraliste",
         "2022-04-02 09:00:00 +0200,2022-04-02 10:00:00 +0200,Sam,LE GRAND,waiting,Bilan du sportif,Ostéopathe",
-        "2022-03-03 11:30:00 +0100,2022-03-03 11:45:00 +0100,Alex,Martin,no_show_but_ok,,Médecin généraliste",
+        "2022-03-03 11:30:00 +0100,2022-03-03 11:45:00 +0100,Alex,Brightwater,no_show_but_ok,,Médecin généraliste",
         "2022-02-01 17:00:00 +0100,2022-02-01 17:45:00 +0100,,,confirmed,Examen de la vue,Opticien",
         "2022-01-20 12:00:00 +0100,2022-01-20 12:10:00 +0100,Sam,Le Grand,canceled,Bilan du sportif,Ostéopathe",
         "2099-01-12 13:00:00 +0100,2099-01-12 13:30:00 +0100,Robin,Petit,confirmed,,Diététicien",
@@ -154,9 +154,9 @@ def test_appointments(items):
     assert first.timestamp == datetime(2022, 6, 10, 12, 45)
     assert first.fields["Début"] == "10/06/2022 14:45" and first.fields["Durée"] == "15 min"
     assert first.title == "Consultation générale" and first.content == "Médecin généraliste"
-    assert first.author == "Alex Martin" and first.fields["Praticien"] == "Alex Martin"
+    assert first.author == "Alex Brightwater" and first.fields["Praticien"] == "Alex Brightwater"
     # A name in capitals, with a trailing space, is the same practitioner.
-    assert {a.fields["Praticien"] for a in appointments} >= {"Alex Martin", "Sam Le Grand"}
+    assert {a.fields["Praticien"] for a in appointments} >= {"Alex Brightwater", "Sam Le Grand"}
     assert "Alex MARTIN" not in {a.fields["Praticien"] for a in appointments}
     video = next(a for a in appointments if "vidéo" in a.title)
     assert video.fields["Téléconsultation"] == "Oui" and video.fields["Statut"] == "Confirmé"
@@ -244,7 +244,7 @@ def test_appointment_dashboard(items):
     assert stats.build_appointment_dashboard(rows, "year", datetime(2100, 1, 1))["held"] == 6
 
     ranking = stats.build_appointment_ranking(rows, "practitioner", NOW)
-    assert [(e["label"], e["count"]) for e in ranking][:2] == [("Alex Martin", 2), ("Lou Bernard", 1)]
+    assert [(e["label"], e["count"]) for e in ranking][:2] == [("Alex Brightwater", 2), ("Lou Bernard", 1)]
     assert [e["label"] for e in stats.build_appointment_ranking(rows, "patient", NOW)] == ["Jane", "Kim"]
 
     ids = stats.select_appointments(rows, NOW, "specialty", "médecin généraliste")
@@ -263,7 +263,7 @@ def test_anonymized_copy_keeps_its_shape_and_imports_the_same(export, tmp_path):
         everything = "\n".join(zf.read(name).decode("utf-8") for name in names)
         out = tmp_path / "anon"
         zf.extractall(out)
-    for real in ("Jane", "Martin", "Le Grand", "MODEL123", "192.0.2.7", "sess-phone", "jane@example.invalid",
+    for real in ("Jane", "Brightwater", "Le Grand", "MODEL123", "192.0.2.7", "sess-phone", "jane@example.invalid",
                  "+15550100", "Springfield", "eyJ", "1000001", "2000002", "Pollen", "Prenez soin"):
         assert real not in everything, real
     assert not any("2000002" in name or "1000001" in name for name in names)
@@ -316,7 +316,7 @@ def test_pages_render(client):
     page = client.get("/p/doctolib/appointments").text
     assert "Par spécialité" in page and "Par patient" in page and "Robin Petit" in page
     assert "Prochains rendez-vous" in page
-    panel = client.get("/p/doctolib/appointments/panel", params={"by": "practitioner", "value": "Alex Martin"}).text
+    panel = client.get("/p/doctolib/appointments/panel", params={"by": "practitioner", "value": "Alex Brightwater"}).text
     assert "Consultation générale" in panel and "Examen de la vue" not in panel
     missed = client.get("/p/doctolib/appointments/panel", params={"state": "missed"}).text
     assert "Médecin généraliste" in missed and "Ostéopathe" not in missed
