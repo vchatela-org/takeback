@@ -1086,6 +1086,142 @@ def build_ride_ranking(rows: List[DashboardRow], by: str, limit: Optional[int] =
 
 
 # ────────────────────────────────────────────────
+# Appointments (Doctolib): how many, with whom, for whom, and what is to come
+# ────────────────────────────────────────────────
+
+APPOINTMENT_ITEM_TYPES = ["doctolib_appointment"]
+APPOINTMENT_PATIENT_FIELD = "Patient"
+APPOINTMENT_PRACTITIONER_FIELD = "Praticien"
+APPOINTMENT_SPECIALTY_FIELD = "Spécialité"
+APPOINTMENT_STATUS_FIELD = "Statut"
+APPOINTMENT_DURATION_FIELD = "Durée"
+# What app/importers/doctolib.py writes under "Statut" for an appointment
+# that did not take place.
+APPOINTMENT_CANCELED_STATUSES = {"Annulé"}
+APPOINTMENT_MISSED_STATUSES = {"Absence excusée", "Absence non excusée"}
+APPOINTMENT_STATES = ("held", "upcoming", "missed", "canceled")
+APPOINTMENT_RANKINGS = {
+    "specialty": APPOINTMENT_SPECIALTY_FIELD,
+    "practitioner": APPOINTMENT_PRACTITIONER_FIELD,
+    "patient": APPOINTMENT_PATIENT_FIELD,
+}
+
+
+def appointment_state(ts: Optional[datetime], fields: Dict, now: datetime) -> str:
+    """"canceled", "missed", "upcoming" (still to come) or "held" -- a past
+    appointment neither cancelled nor missed: most practitioners never mark
+    theirs as done, so a past "Confirmé" one took place."""
+    status = fields.get(APPOINTMENT_STATUS_FIELD)
+    if status in APPOINTMENT_CANCELED_STATUSES:
+        return "canceled"
+    if status in APPOINTMENT_MISSED_STATUSES:
+        return "missed"
+    if ts is not None and ts > now:
+        return "upcoming"
+    return "held"
+
+
+def build_appointment_dashboard(rows: List[DashboardRow], granularity: str, now: datetime) -> Dict:
+    """Appointments held per bucket, one series per patient (the account's
+    holder and the relatives it books for), plus the totals and the
+    appointments to come, soonest first."""
+    states: Counter = Counter()
+    patients: Counter = Counter()
+    held_rows = []
+    upcoming = []
+    total_minutes = 0.0
+    practitioners, specialties = set(), set()
+    for row_id, ts, _item_type, _context, content, fields_json in rows:
+        fields = _fields(fields_json)
+        state = appointment_state(ts, fields, now)
+        states[state] += 1
+        if state == "upcoming":
+            upcoming.append({"id": row_id, "ts": ts, "fields": fields})
+        if state != "held":
+            continue
+        held_rows.append((ts, fields))
+        patients[fields.get(APPOINTMENT_PATIENT_FIELD) or "—"] += 1
+        total_minutes += extract_leading_number(fields.get(APPOINTMENT_DURATION_FIELD)) or 0.0
+        if fields.get(APPOINTMENT_PRACTITIONER_FIELD):
+            practitioners.add(fields[APPOINTMENT_PRACTITIONER_FIELD].casefold())
+        if content:
+            specialties.add(content.casefold())
+    slots = series_slots([name for name, _n in patients.most_common()])
+    buckets_seen = set()
+    counts: Dict[str, Dict[datetime, int]] = {}
+    for ts, fields in held_rows:
+        if ts is None:
+            continue
+        bucket = _bucket_key(ts, granularity)
+        buckets_seen.add(bucket)
+        name = _fold(fields.get(APPOINTMENT_PATIENT_FIELD) or "—", slots)
+        per = counts.setdefault(name, {})
+        per[bucket] = per.get(bucket, 0) + 1
+    buckets, axis = _axis(buckets_seen, granularity)
+    series = [{"label": name, "slot": slot, "keys": [name], "data": [counts[name].get(b, 0) for b in buckets]}
+              for name, slot in slots.items() if name in counts]
+    if OTHER_LABEL in counts:
+        series.append({"label": OTHER_LABEL, "slot": "other", "keys": [OTHER_LABEL],
+                       "data": [counts[OTHER_LABEL].get(b, 0) for b in buckets]})
+    axis.update({
+        "series": series,
+        "held": states["held"],
+        "upcoming_count": states["upcoming"],
+        "missed": states["missed"],
+        "canceled": states["canceled"],
+        "patients": len(patients),
+        "practitioners": len(practitioners),
+        "specialties": len(specialties),
+        "total_minutes": total_minutes,
+        "upcoming": sorted(upcoming, key=lambda e: e["ts"]),
+    })
+    return axis
+
+
+def build_appointment_ranking(rows: List[DashboardRow], by: str, now: datetime,
+                              limit: Optional[int] = 10) -> List[Dict]:
+    """Appointments held, grouped by specialty, practitioner or patient
+    (`by`, a key of APPOINTMENT_RANKINGS): [{label, count, last}], most
+    first. `last` is the latest one held."""
+    field = APPOINTMENT_RANKINGS[by]
+    totals: Dict[str, Dict] = {}
+    for _id, ts, _item_type, _context, _content, fields_json in rows:
+        fields = _fields(fields_json)
+        label = fields.get(field)
+        if not label or appointment_state(ts, fields, now) != "held":
+            continue
+        entry = totals.setdefault(label.casefold(), {"label": label, "count": 0, "last": None})
+        entry["count"] += 1
+        entry["last"] = _latest(entry["last"], ts)
+    ranked = sorted(totals.values(), key=lambda e: (-e["count"], e["label"].casefold()))
+    return ranked[:limit] if limit else ranked
+
+
+def select_appointments(rows: List[DashboardRow], now: datetime, by: Optional[str] = None,
+                        value: Optional[str] = None, state: Optional[str] = None,
+                        date_from: Optional[datetime] = None, date_to: Optional[datetime] = None) -> List[int]:
+    """The ids behind a ranking row (`by` and its `value`), a bar of the
+    chart (a period, and its patient as by="patient") or a KPI (`state`:
+    held, upcoming, missed, canceled -- held when none is given), newest
+    first."""
+    field = APPOINTMENT_RANKINGS.get(by or "")
+    wanted = state if state in APPOINTMENT_STATES else "held"
+    picked = []
+    for row_id, ts, _item_type, _context, _content, fields_json in rows:
+        fields = _fields(fields_json)
+        if appointment_state(ts, fields, now) != wanted:
+            continue
+        if field and (fields.get(field) or "").casefold() != (value or "").casefold():
+            continue
+        if date_from and (ts is None or ts < date_from):
+            continue
+        if date_to and (ts is None or ts > date_to):
+            continue
+        picked.append((ts or datetime.min, row_id))
+    return [row_id for _ts, row_id in sorted(picked, reverse=True)]
+
+
+# ────────────────────────────────────────────────
 # Gaming & voice (Discord): the games it saw running, the time in voice
 # channels and calls, the app openings, reactions and bot commands
 # ────────────────────────────────────────────────

@@ -12,12 +12,19 @@ app should let a visitor do by accident or on purpose.
 budget for is size, so extraction goes through `extract_archive` below, which
 counts the bytes as they land rather than trusting the archive's declared
 sizes: a crafted central directory can understate them.
+
+Some exports come encrypted, the password sent apart (Doctolib's, in AES).
+`zipfile` can read neither AES nor, without a password, anything encrypted, so
+an archive given a password is opened with `pyzipper`, a fork of `zipfile`
+that reads both AES and the older ZipCrypto. Without one, an encrypted member
+stops the extraction with `ArchivePasswordError`, which says so to the user.
 """
 import logging
 import zipfile
 from pathlib import Path
-from typing import Iterable, List
+from typing import Iterable, List, Optional
 
+import pyzipper
 from fastapi import UploadFile
 
 from app.config import settings
@@ -34,6 +41,25 @@ class UploadTooLarge(Exception):
     the import pipeline (a background task) as well as from a request handler;
     each caller turns it into the response its own layer speaks.
     """
+
+
+class ArchivePasswordError(Exception):
+    """An encrypted archive came without its password, or with a wrong one.
+
+    Not a refusal: the import keeps its zips and asks for the password, then
+    starts over from them (see app/processing.py). The message is one of the
+    two below, which the import's page tells apart to ask for it.
+    """
+
+
+PASSWORD_REQUIRED = ("L'archive est chiffrée : saisissez son mot de passe (Doctolib l'envoie "
+                     "dans un message à part) pour la déchiffrer et lancer l'import.")
+PASSWORD_WRONG = "Le mot de passe ne déchiffre pas l'archive : vérifiez-le et réessayez."
+PASSWORD_MESSAGES = (PASSWORD_REQUIRED, PASSWORD_WRONG)
+
+
+def _encrypted(member: zipfile.ZipInfo) -> bool:
+    return bool(member.flag_bits & 0x1)
 
 
 def _mb(value: int) -> str:
@@ -91,9 +117,13 @@ async def stream_upload(upload: UploadFile, dest: Path, filename: str) -> int:
     return written
 
 
-def extract_archive(zip_paths: List[Path], dest: Path) -> None:
+def extract_archive(zip_paths: List[Path], dest: Path, password: Optional[str] = None) -> None:
     """Extract every archive into `dest`, refusing to blow past the byte
     budget.
+
+    `password` opens the encrypted members, of every archive given: an export
+    split into several zips has one password. It is used here and nowhere
+    else -- never written to disk or logged.
 
     Replaces `ZipFile.extractall`, which has no budget of its own. Each member
     is written explicitly: the target path is resolved and checked to be inside
@@ -105,21 +135,40 @@ def extract_archive(zip_paths: List[Path], dest: Path) -> None:
     root = dest.resolve()
     total = 0
 
+    secret = password.encode("utf-8") if password else None
     for zip_path in zip_paths:
-        with zipfile.ZipFile(zip_path) as archive:
-            for member in archive.infolist():
-                if member.is_dir():
-                    continue
-                # An absolute name, or one climbing out with "..", is not an
-                # archive we try to repair: skipping it silently would hide a
-                # crafted archive, so it is refused.
-                target = (root / member.filename).resolve()
-                if target != root and root not in target.parents:
-                    raise UploadTooLarge(
-                        f"L'archive contient un chemin hors du dossier de "
-                        f"destination ({member.filename!r}) : elle est refusée."
-                    )
-                target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            total = _extract_one(zip_path, root, secret, total, limit)
+        except pyzipper.BadZipFile as exc:
+            # pyzipper's own class, not zipfile's: told apart nowhere else.
+            raise zipfile.BadZipFile(str(exc)) from exc
+
+    logger.info("Extracted %s into %s (%s)", [p.name for p in zip_paths], dest, _mb(total))
+
+
+def _extract_one(zip_path: Path, root: Path, secret: Optional[bytes], total: int, limit: int) -> int:
+    """One archive of `extract_archive`; returns the running total of bytes."""
+    opener = pyzipper.AESZipFile if secret else zipfile.ZipFile
+    with opener(zip_path) as archive:
+        if secret:
+            archive.setpassword(secret)
+        for member in archive.infolist():
+            if member.is_dir():
+                continue
+            # An absolute name, or one climbing out with "..", is not an
+            # archive we try to repair: skipping it silently would hide a
+            # crafted archive, so it is refused.
+            target = (root / member.filename).resolve()
+            if target != root and root not in target.parents:
+                raise UploadTooLarge(
+                    f"L'archive contient un chemin hors du dossier de "
+                    f"destination ({member.filename!r}) : elle est refusée."
+                )
+            encrypted = _encrypted(member)
+            if encrypted and not secret:
+                raise ArchivePasswordError(PASSWORD_REQUIRED)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
                 with archive.open(member) as source, open(target, "wb") as out:
                     while chunk := source.read(_CHUNK):
                         total += len(chunk)
@@ -129,5 +178,15 @@ def extract_archive(zip_paths: List[Path], dest: Path) -> None:
                                 f"({settings.max_extract_gb:g} Go)."
                             )
                         out.write(chunk)
-
-    logger.info("Extracted %s into %s (%s)", [p.name for p in zip_paths], dest, _mb(total))
+            except RuntimeError as exc:
+                # "Bad password for file": the password's check value differs.
+                if encrypted:
+                    raise ArchivePasswordError(PASSWORD_WRONG) from exc
+                raise
+            except (zipfile.BadZipFile, pyzipper.BadZipFile) as exc:
+                # The check value is 1 or 2 bytes, so a wrong password passes it
+                # now and then; the CRC (ZipCrypto) or the HMAC (AES) does not.
+                if encrypted:
+                    raise ArchivePasswordError(PASSWORD_WRONG) from exc
+                raise
+    return total
