@@ -23,7 +23,7 @@ PAGE = """<!DOCTYPE html>
 <table class="orders">
   <thead><tr><th>Date</th><th>Article</th><th>Prix</th><th>Vendeur</th><th>Transaction</th></tr></thead>
   <tbody>
-    <tr><td>2024-03-12 14:33:00</td><td>Robe rouge en lin taille 38</td><td>12,50 €</td>
+    <tr><td>2024-03-12 14:33:00 +0100</td><td>Robe rouge en lin taille 38</td><td>12,50 €</td>
         <td><a href="https://www.vinted.fr/member/123456-jeanne">jeanne_vraie</a></td><td>4091021417</td></tr>
     <tr><td>25/12/2023</td><td>Manteau</td><td>€1 234.00</td>
         <td>jeanne.vraie@example.org</td><td><a href="../invoices/pdfs/4091021417.pdf">facture</a></td></tr>
@@ -76,7 +76,7 @@ def test_values_keep_their_shape(tmp_path):
     out, _ = _anonymize(tmp_path)
     doc = lxml.html.fromstring(out.encode("utf-8"))
     first, second = [[td.text_content().strip() for td in tr.findall("td")] for tr in doc.findall(".//tbody/tr")]
-    assert anonymize._HTML_ISO_DATE_RE.match(first[0]) and " " in first[0] and "T" not in first[0]
+    assert anonymize._HTML_ISO_DATE_RE.match(first[0]) and first[0].endswith(":00 +0100") and "T" not in first[0]
     assert anonymize._HTML_FR_DATE_RE.match(second[0])
     assert first[2].endswith(" €") and "," in first[2]
     assert second[2].startswith("€") and anonymize.re.match(r"^€\d{1,3}( \d{3})*\.\d{2}$", second[2])
@@ -105,6 +105,22 @@ def test_the_same_value_gets_the_same_replacement(tmp_path):
     out, _ = _anonymize(tmp_path, page)
     first, second = [p.text for p in lxml.html.fromstring(out.encode("utf-8")).iter("p")]
     assert first == second != "jeanne.vraie@example.org"
+
+
+def test_dates_keep_their_exact_shape():
+    anonymizer = anonymize.Anonymizer(anonymize.PathAnonymizer(anonymize.Faker("fr_FR")))
+    for real in ("2024-03-12", "2024-03-12 14:33:00 +0100", "2024-11-10T18:15:27.000Z", "2024-03-12 14:33 UTC"):
+        fake = anonymize._html_value(anonymizer, real)
+        assert fake != real
+        assert anonymize.re.sub(r"\d", "9", fake) == anonymize.re.sub(r"\d", "9", real)
+
+
+def test_amounts_keep_their_decimals_and_currency():
+    anonymizer = anonymize.Anonymizer(anonymize.PathAnonymizer(anonymize.Faker("fr_FR")))
+    assert anonymize.re.fullmatch(r"\d+\.\d EUR", anonymize._html_value(anonymizer, "4.5 EUR"))
+    assert anonymize.re.fullmatch(r"\d+,\d\d €", anonymize._html_value(anonymizer, "12,50 €"))
+    # Digits and dots that are no amount (an IP address) become text.
+    assert not anonymize._html_value(anonymizer, "81.250.12.34")[0].isdigit()
 
 
 def test_an_empty_page_stays_empty(tmp_path):

@@ -852,7 +852,12 @@ _HTML_AMOUNT_RE = re.compile(
     r"^(?P<pre>[-+]?\s*(?:[€$£]|EUR|USD|GBP)?\s*)(?P<num>\d[\d\s.,\u202f\u00a0]*\d|\d)(?P<post>\s*(?:[€$£]|EUR|USD|GBP)?)$",
     re.IGNORECASE,
 )
-_HTML_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?( UTC)?$")
+# "2024-03-12", "2024-03-12 14:33:00 +0100" (Vinted), "2024-11-10T18:15:27.000Z":
+# the date part is shifted, the rest (separator, fraction, zone) written back as is.
+_HTML_ISO_DATE_RE = re.compile(
+    r"^(?P<date>\d{4}-\d{2}-\d{2})(?:(?P<sep>[T ])(?P<time>\d{2}:\d{2}(?::\d{2})?)(?P<frac>\.\d+)?)?"
+    r"(?P<zone> ?(?:Z|[+-]\d{2}:?\d{2}|UTC))?$"
+)
 _HTML_FR_DATE_RE = re.compile(r"^(\d{2})/(\d{2})/(\d{4})(?: (\d{2}):(\d{2})(?::(\d{2}))?)?$")
 
 
@@ -869,14 +874,15 @@ def _html_text(anonymizer: Anonymizer, text: str) -> str:
 
 
 def _html_value(anonymizer: Anonymizer, value: str) -> str:
-    if _HTML_ISO_DATE_RE.match(value):
-        shifted = anonymizer._jitter_timestamp(value.replace(" UTC", ""))
-        if value.endswith(" UTC") and not shifted.endswith(" UTC"):
-            shifted += " UTC"
-        # fromisoformat writes a "T": keep the page's own separator.
-        if "T" not in value and "T" in shifted:
-            shifted = shifted.replace("T", " ", 1)
-        return shifted
+    match = _HTML_ISO_DATE_RE.match(value)
+    if match:
+        time = match.group("time")
+        fmt = "%Y-%m-%d" + ((match.group("sep") + ("%H:%M:%S" if time.count(":") == 2 else "%H:%M")) if time else "")
+        try:
+            dt = datetime.strptime(match.group("date") + (match.group("sep") + time if time else ""), fmt)
+        except ValueError:
+            return anonymizer._pseudo_text(value)
+        return (dt + anonymizer._day_offset).strftime(fmt) + (match.group("frac") or "") + (match.group("zone") or "")
     match = _HTML_FR_DATE_RE.match(value)
     if match:
         day, month, year, hour, minute, second = match.groups()
@@ -904,6 +910,12 @@ def _html_value(anonymizer: Anonymizer, value: str) -> str:
         decimal_comma = re.search(r",\d{1,2}$", compact) is not None
         plain = compact.replace(".", "").replace(",", ".") if decimal_comma else compact.replace(",", "")
         fake = anonymizer._pseudo_amount(plain)
+        decimals = len(plain.partition(".")[2])
+        if not re.fullmatch(r"\d+(\.\d+)?", fake):
+            return fake  # not a number after all (an IP address...): a sentence
+        if decimals and "." in fake:
+            # As many decimals as the page wrote ("4.5 EUR" stays one), never 0.
+            fake = f"{max(float(fake), 10 ** -decimals):.{decimals}f}"
         whole, _, cents = fake.partition(".")
         # The page's own thousands separator ("1 234,00", "1,234.00"), if any.
         decimal_mark = "," if decimal_comma else "."
