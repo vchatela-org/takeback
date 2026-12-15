@@ -29,6 +29,7 @@ PAGE = """<!DOCTYPE html>
         <td>jeanne.vraie@example.org</td><td><a href="../invoices/pdfs/4091021417.pdf">facture</a></td></tr>
   </tbody>
 </table>
+<div itemscope><span itemprop="title">Robe rouge</span><meta itemprop="price" content="12.50"></div>
 <dl><dt>Adresse</dt><dd>12 rue des Vraies Gens, 75011 Paris</dd><dt>Année</dt><dd>2024</dd></dl>
 <img src="photos/7631536763/06_013a8_KMCPDdWVgB1J7Ryac55Qx96k.webp" alt="Ma robe rouge">
 </body></html>
@@ -64,6 +65,9 @@ def test_layout_and_labels_are_kept(tmp_path):
     assert [th.text for th in doc.iter("th")] == ["Date", "Article", "Prix", "Vendeur", "Transaction"]
     assert [dt.text for dt in doc.iter("dt")] == ["Adresse", "Année"]
     assert doc.find(".//table").get("class") == "orders"
+    # Microdata names are the fields' keys: kept, their values replaced.
+    assert [e.get("itemprop") for e in doc.iter() if e.get("itemprop")] == ["title", "price"]
+    assert doc.find(".//meta[@itemprop='price']").get("content") != "12.50"
     assert len(doc.findall(".//tbody/tr")) == 2
     assert all(len(tr.findall("td")) == 5 for tr in doc.findall(".//tbody/tr"))
 

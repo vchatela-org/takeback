@@ -180,7 +180,7 @@ replaced, *except* a handful of technical fields the app itself needs to work:
   (`messages`, `inbox`, `Google Photos`...) and the file names import modules
   need to work (`your_posts_1.json`, `message_1.json`, `MyActivity.json`...);
 - **`.html` pages** (Vinted's export is only HTML) → tags, layout attributes
-  (`class`, `colspan`...) and labels kept (`<title>`, headings, `<th>`, `<dt>`,
+  (`class`, `colspan`...), microdata field names (`itemprop`) and labels kept (`<title>`, headings, `<th>`, `<dt>`,
   `<label>`, `<caption>`), so the page still says which value is which; every
   other text and attribute replaced the JSON way: dates shifted in their own
   shape, amounts and ids replaced by others of the same shape (currency and

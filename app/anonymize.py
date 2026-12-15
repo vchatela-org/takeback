@@ -838,6 +838,9 @@ HTML_LABEL_TAGS = {"title", "h1", "h2", "h3", "h4", "h5", "h6", "th", "caption",
 HTML_LAYOUT_ATTRIBUTES = {
     "class", "style", "type", "colspan", "rowspan", "scope", "lang", "dir", "charset", "rel",
     "width", "height", "align", "valign", "border", "cellpadding", "cellspacing", "http-equiv", "media",
+    # Microdata: itemprop names a field, the way a key does in JSON (Vinted
+    # writes every value as <span itemprop="..."> or <meta itemprop content>).
+    "itemprop", "itemscope", "itemtype",
 }
 # <meta name="..." content="...">: the content is kept for these only.
 HTML_META_KEPT = {"viewport", "charset", "color-scheme"}
