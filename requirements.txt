@@ -9,3 +9,5 @@ aiofiles==25.1.0
 faker==40.69.0
 beautifulsoup4==4.15.0
 lxml==6.2.1
+# Reads the AES-encrypted zips some exports come as (Doctolib), see app/limits.py.
+pyzipper==0.4.0

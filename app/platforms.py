@@ -11,7 +11,7 @@ from typing import Iterable, List
 
 from app import importers
 from app.stats import (
-    CAREER_ITEM_TYPES, DISH_VIEW_TYPES, FORMULA_VIEW_TYPES, GAMING_VIEW_TYPES, LIBRARY_VIEW_TYPES, MUSIC_VIEW_TYPES,
+    APPOINTMENT_ITEM_TYPES, CAREER_ITEM_TYPES, DISH_VIEW_TYPES, FORMULA_VIEW_TYPES, GAMING_VIEW_TYPES, LIBRARY_VIEW_TYPES, MUSIC_VIEW_TYPES,
     NETWORK_ITEM_TYPES, PURCHASE_LINE_ITEM_TYPES, READING_ITEM_TYPES, RIDE_ITEM_TYPES, TRAVEL_ITEM_TYPES,
     USAGE_VIEW_TYPES, VIDEO_ITEM_TYPES,
 )
@@ -97,6 +97,13 @@ _PLATFORMS = {
         "Paramètres › Données et confidentialité › Demander toutes mes données",
         "export.discord",
     ),
+    # Doctolib's own blue. Its export has no download button: it is asked
+    # for through the support's contact form.
+    "doctolib": Platform(
+        "doctolib", "Doctolib", "bi-heart-pulse", "#107aca",
+        "Contacter le support › Demande liée au compte › Demander l'export de mes données",
+        "export.doctolib",
+    ),
 }
 
 # Shown greyed out, as coming next, until an import module reads their export.
@@ -148,6 +155,7 @@ MUSIC = View("music", "Musique", "bi-music-note-beamed", "/music", "view.music")
 RIDES = View("rides", "Courses", "bi-car-front", "/rides", "view.rides")
 TRAVEL = View("travel", "Voyages", "bi-globe-europe-africa", "/travel", "view.travel")
 GAMING = View("gaming", "Jeux & vocal", "bi-controller", "/gaming", "view.gaming")
+APPOINTMENTS = View("appointments", "Rendez-vous", "bi-calendar2-heart", "/appointments", "view.appointments")
 LIBRARY = View("library", "Bibliothèque", "bi-bookshelf", "/library", "view.library")
 USAGE = View("usage", "Usages", "bi-compass", "/usage", "view.usage")
 ACTIVITY = View("activity", "Activité", "bi-activity", "/activity", "view.activity")
@@ -182,6 +190,8 @@ def available_views(item_types: Iterable[str]) -> List[View]:
         views.append(TRAVEL)
     if types & set(GAMING_VIEW_TYPES):
         views.append(GAMING)
+    if types & set(APPOINTMENT_ITEM_TYPES):
+        views.append(APPOINTMENTS)
     if types & set(LIBRARY_VIEW_TYPES):
         views.append(LIBRARY)
     if types & set(USAGE_VIEW_TYPES):
