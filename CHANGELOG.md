@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.15.1](https://github.com/vchatela-org/takeback/compare/v1.15.0...v1.15.1) (2026-12-15)
+
+
+### Dependencies
+
+* bump fastapi from 0.165.2 to 0.168.0 ([#110](https://github.com/vchatela-org/takeback/issues/110)) ([f0f4ff5](https://github.com/vchatela-org/takeback/commit/f0f4ff5c0d193379131624ce62b8eb4db311ae22))
+* bump python from `612257d` to `fc403c2` ([#106](https://github.com/vchatela-org/takeback/issues/106)) ([5514373](https://github.com/vchatela-org/takeback/commit/551437369c1dd9886d2a111963826951fc0eabb5))
+
 ## [1.15.0](https://github.com/vchatela-org/takeback/compare/v1.14.0...v1.15.0) (2026-12-14)
 
 
