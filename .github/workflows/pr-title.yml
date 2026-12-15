@@ -11,7 +11,7 @@ permissions: {}
 
 jobs:
   title:
-    uses: vchatela-org/shared-workflows/.github/workflows/pr-title.yml@66028ed921aa9c16d6e79b4937505e17a25902bb # v1.4.0
+    uses: vchatela-org/shared-workflows/.github/workflows/pr-title.yml@c81941655ff82e565bed0339371b4f8efe11b343 # v1.5.0
     with:
       # Public repository: a fork's PR must never reach the self-hosted runners.
       runs_on: ubuntu-latest
