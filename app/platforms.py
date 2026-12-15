@@ -104,6 +104,12 @@ _PLATFORMS = {
         "Contacter le support › Demande liée au compte › Demander l'export de mes données",
         "export.doctolib",
     ),
+    # Vinted's own teal, readable in both themes.
+    "vinted": Platform(
+        "vinted", "Vinted", "bi-bag-heart", "#09b1ba",
+        "Paramètres › Paramètres de confidentialité › Télécharger les données du compte",
+        "export.vinted",
+    ),
 }
 
 # Shown greyed out, as coming next, until an import module reads their export.
