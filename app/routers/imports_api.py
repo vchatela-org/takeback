@@ -1,6 +1,6 @@
-from typing import List
+from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, BackgroundTasks
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
@@ -37,6 +37,7 @@ def _batch_label(filenames: List[str]) -> str:
 async def create_import(
     background_tasks: BackgroundTasks,
     files: List[UploadFile] = File(...),
+    password: Optional[str] = Form(None),
     db: Session = Depends(get_db),
 ):
     if not files or any(not f.filename.lower().endswith(".zip") for f in files):
@@ -59,7 +60,8 @@ async def create_import(
             raise HTTPException(status_code=413, detail=str(exc))
         upload_paths.append(upload_path)
 
-    background_tasks.add_task(processing.process_import, batch_id, upload_paths)
+    # An encrypted export's password (Doctolib's): kept nowhere but the task.
+    background_tasks.add_task(processing.process_import, batch_id, upload_paths, password or None)
     return batch
 
 
