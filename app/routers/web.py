@@ -602,6 +602,8 @@ _ORDER_CONTEXT_TYPES = (
     # Airbnb: a stay, its payment, its refund and the reviews on it all carry
     # the reservation's confirmation code.
     "airbnb_stay", "airbnb_payment", "airbnb_refund", "airbnb_review", "airbnb_review_received",
+    # Vinted: the articles of one order share its "Commande du <date>".
+    "vinted_purchase", "vinted_sale", "vinted_cancelled_order",
 )
 
 

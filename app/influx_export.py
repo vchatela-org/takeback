@@ -75,6 +75,8 @@ _KIND_BY_PURCHASE = {
     stats.UBER_EATS_ORDER_TYPE: "food_delivery",
     # Airbnb (app/importers/airbnb.py): what a reservation was charged.
     stats.AIRBNB_PAYMENT_TYPE: "lodging",
+    # Vinted (app/importers/vinted.py): an article bought second-hand.
+    stats.VINTED_PURCHASE_TYPE: "secondhand",
 }
 # Reading/listening item type -> (tracker, kind of media).
 _READING_TRACKER = {

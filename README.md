@@ -2,7 +2,7 @@
 
 Import, parse and browse the "download your data" exports the platforms give
 you (Facebook, Instagram, Google Takeout, Amazon, LinkedIn, Seazon, Zalando,
-Reddit, AliExpress, Netflix, Uber, Booking.com, Airbnb, Discord, Doctolib, and more to come) — a single self-hosted app.
+Reddit, AliExpress, Netflix, Uber, Booking.com, Airbnb, Discord, Doctolib, Vinted, and more to come) — a single self-hosted app.
 
 ## Scope
 
@@ -20,7 +20,7 @@ Where a new source goes:
 
 | The source is... | It goes... | Examples |
 |---|---|---|
-| a platform's whole "your data" archive: many categories, text, made to be browsed | into Takeback, as an import module | Meta, Google Takeout, Amazon (Kindle and Audible included), LinkedIn, Seazon, Zalando, Reddit, AliExpress, Netflix, Uber, Booking.com, Airbnb, Discord, Doctolib, the Spotify export |
+| a platform's whole "your data" archive: many categories, text, made to be browsed | into Takeback, as an import module | Meta, Google Takeout, Amazon (Kindle and Audible included), LinkedIn, Seazon, Zalando, Reddit, AliExpress, Netflix, Uber, Booking.com, Airbnb, Discord, Doctolib, Vinted, the Spotify export |
 | measurements to plot or cross-reference, from the source's API and/or its export file | into a dedicated sync tool, which writes to InfluxDB | Renpho, Whoop, MyTherapy, MyFitnessPal, Audiobookshelf (see [Tributary](https://github.com/vchatela-org/tributary)) |
 | a tool that already has its own storage and interface | nowhere: it stays as it is | garmin-grafana, Tautulli, Your Spotify |
 
@@ -103,7 +103,7 @@ re-analysis can simply be run again.
 
 1. On the **Imports** page, drop the `.zip` archive downloaded from Amazon,
    Facebook, Instagram (JSON format), Google Takeout, LinkedIn, Seazon, Zalando,
-   Reddit, AliExpress, Netflix, Uber, Booking.com, Airbnb, Discord or Doctolib. For an export split across several zips (common for Facebook on
+   Reddit, AliExpress, Netflix, Uber, Booking.com, Airbnb, Discord, Doctolib or Vinted. For an export split across several zips (common for Facebook on
    large accounts), select them all at once: each file is sent in its own
    request (rather than one multi-gigabyte bundle) via `/imports/start` →
    `/imports/{id}/upload-file` × N → `/imports/{id}/finalize`, so nothing
@@ -211,6 +211,10 @@ ids in the folders named after them (`patient_<id>/`) and in `consents.csv`;
 statuses, specialties and consent names are kept; practitioners, motives and
 log sessions are replaced consistently; a log line's user agent loses the
 phone's model and its URL keeps only its route-shaped parts.
+Vinted's (HTML pages): its vocabulary is kept -- "Aucune donnée", which is how
+a sale is told from a purchase, "Toi" signing the owner's messages, statuses,
+sizes, brands, ratings -- and a login is replaced by the same fake login
+everywhere, so the owner is still told apart from the members they dealt with.
 
 The result is downloadable (`GET /imports/{id}/anonymize/download`) and can be
 shared (support, development, an AI assistant) without exposing your real data.
@@ -296,7 +300,7 @@ everything else (sleep, sport, health...). With `TAKEBACK_INFLUXDB_URL`, a push
 | `MediaStats` | `book_finished` | finished Kindle books | `source`, `kind` | `count` (i), `title` (s) |
 | `MediaStats` | `music_play` | songs played on YouTube Music (Google Takeout) | `source` (`youtube_music`), `kind` (`music`) | `plays` (i), `title` (s), `artist` (s) |
 | `TravelStats` | `stay` | stays booked on Booking.com or Airbnb, at their arrival date (a cancelled booking is not one) | `source` (`booking`/`airbnb`), `kind` (`hotel`/`rental`), `country` (ISO code: `IT`, `FR`...), `purpose` (`leisure`/`business`, Booking.com only) | `nights` (i), `stays` (i), `guests` (i) |
-| `ShoppingStats` | `purchase` | purchase lines (Amazon, Seazon, Zalando and AliExpress orders, digital, Audible, Netflix billed periods, Uber rides and Uber Eats orders, Airbnb reservations charged) | `source`, `kind` (`retail`/`digital`/`audible`/`meal`/`fashion`/`marketplace`/`subscription`/`ride`/`food_delivery`/`lodging`), `department`, `currency` | `amount` (f), `lines` (i), `orders` (i) |
+| `ShoppingStats` | `purchase` | purchase lines (Amazon, Seazon, Zalando and AliExpress orders, digital, Audible, Netflix billed periods, Uber rides and Uber Eats orders, Airbnb reservations charged, Vinted articles bought) | `source`, `kind` (`retail`/`digital`/`audible`/`meal`/`fashion`/`marketplace`/`subscription`/`ride`/`food_delivery`/`lodging`/`secondhand`), `department`, `currency` | `amount` (f), `lines` (i), `orders` (i) |
 
 A song played carries no duration: Google's export dates each play and stops
 there. The Musique tab estimates one (a play lasts until the next one, within
@@ -344,6 +348,12 @@ not pushed, like the other platforms'). Its stays go to `TravelStats` as
 `kind=rental`. A reservation names no place, so a stay has a country only
 when a search was made for its exact dates; the listing and the city stay in
 the app.
+
+Vinted's export does not say who bought: an order's buyer and seller read
+"Aucune donnée" on all but the newest. Its wallet line does -- a purchase
+states what the wallet paid ("0.0 EUR" when the card did), a sale withholds it
+-- so only purchases go to `ShoppingStats`, at their article price, under
+`kind=secondhand`. Sales, payouts and cancelled orders stay in the app.
 
 Doctolib's appointments get no series of their own: like any dated item they
 are counted in `DigitalStats.item` (`item_type=doctolib_appointment`), and no

@@ -85,9 +85,15 @@ UBER_EATS_ORDER_TYPE = "uber_eats_order"
 # came back when it was cancelled -- under fields["Type"], "Hébergement".
 AIRBNB_PAYMENT_TYPE = "airbnb_payment"
 AIRBNB_REFUND_TYPE = "airbnb_refund"
+# Vinted (app/importers/vinted.py): an article bought second-hand, at its
+# article price (what the wallet paid on top -- postage, buyer protection --
+# is only known for wallet payments, so it stays a field of its own). Sales
+# and cancelled orders are not purchases.
+VINTED_PURCHASE_TYPE = "vinted_purchase"
 PURCHASE_LINE_ITEM_TYPES = [
     "order_item", "digital_order", "audible_order", SEAZON_ORDER_TYPE, ZALANDO_ORDER_TYPE, ALIEXPRESS_ORDER_TYPE,
     NETFLIX_PAYMENT_TYPE, UBER_TRIP_TYPE, UBER_CANCELLATION_FEE_TYPE, UBER_EATS_ORDER_TYPE, AIRBNB_PAYMENT_TYPE,
+    VINTED_PURCHASE_TYPE,
 ]
 RETURN_ITEM_TYPES = ["return", "return_status", SEAZON_REFUND_TYPE, ZALANDO_RETURN_TYPE, ALIEXPRESS_REFUND_TYPE,
                      AIRBNB_REFUND_TYPE]
@@ -1620,6 +1626,7 @@ _PURCHASE_TYPES = {
     UBER_CANCELLATION_FEE_TYPE: "Courses",
     UBER_EATS_ORDER_TYPE: "Commandes de repas",
     AIRBNB_PAYMENT_TYPE: "Hébergements",
+    VINTED_PURCHASE_TYPE: "Articles d'occasion",
 }
 _RETURN_AMOUNT_FIELD = {
     "return": "Montant remboursé", "return_status": "Montant", SEAZON_REFUND_TYPE: "Montant remboursé",
@@ -1655,6 +1662,8 @@ _UBER_CATEGORY_FIELD = "Service"
 _UBER_TYPES = {UBER_TRIP_TYPE, UBER_CANCELLATION_FEE_TYPE, UBER_EATS_ORDER_TYPE}
 # An Airbnb payment's category: what was paid for ("Hébergement").
 _AIRBNB_CATEGORY_FIELD = "Type"
+# A Vinted purchase's category: whether the wallet paid it.
+_VINTED_CATEGORY_FIELD = "Mode de paiement"
 
 # Dimensions purchases can be split by -- UI key -> the label the purchase
 # list and the charts show for it. "none" and "category" are handled
@@ -1735,16 +1744,21 @@ _PURCHASE_DIMENSIONS_BY_SOURCE = {
     # An Airbnb payment carries what it paid for (read as its category), the
     # city its stay was placed in when known, how it was paid and its status.
     "airbnb": ("category", "none", "city", "payment_method", "status"),
+    # A Vinted purchase carries how it was paid (read as its category) and its
+    # status -- the seller is withheld by the export on all but the newest.
+    "vinted": ("category", "none", "status"),
 }
 _PURCHASE_CATEGORY_LABELS_BY_SOURCE = {
     "seazon": "Catégorie", "zalando": "Boutique", "aliexpress": _CURRENCY_CATEGORY_LABEL,
     "netflix": _NETFLIX_CATEGORY_FIELD, "uber": _UBER_CATEGORY_FIELD, "airbnb": _AIRBNB_CATEGORY_FIELD,
+    "vinted": _VINTED_CATEGORY_FIELD,
 }
 # The item type a platform's own order lines use, for the one link that has
 # to name it: a return's "what was ordered" column (templates/browse.html).
 _PURCHASE_LINE_TYPE_BY_SOURCE = {
     "seazon": SEAZON_ORDER_TYPE, "zalando": ZALANDO_ORDER_TYPE, "aliexpress": ALIEXPRESS_ORDER_TYPE,
     "netflix": NETFLIX_PAYMENT_TYPE, "uber": UBER_TRIP_TYPE, "airbnb": AIRBNB_PAYMENT_TYPE,
+    "vinted": VINTED_PURCHASE_TYPE,
 }
 
 _NO_GROUPING_LABEL = "Total"
@@ -1833,6 +1847,8 @@ def purchase_category(item_type: str, fields: Dict) -> str:
         return fields.get(_UBER_CATEGORY_FIELD) or "Uber"
     if item_type == AIRBNB_PAYMENT_TYPE:
         return fields.get(_AIRBNB_CATEGORY_FIELD) or "Hébergement"
+    if item_type == VINTED_PURCHASE_TYPE:
+        return fields.get(_VINTED_CATEGORY_FIELD) or _UNSET_LABEL
     return _DIGITAL_CATEGORY_LABEL
 
 

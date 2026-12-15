@@ -107,6 +107,14 @@ VOLATILE_FIELDS = {
     "airbnb_payment": ("Statut", "Ville", "Arrivée", "Nuits", "Logement", "Tentatives refusées",
                        "Mode de paiement"),
     "airbnb_review": ("Séjour", "Ville", "Pays"),
+    # Vinted: an order in progress is finalised or cancelled by the next
+    # export (and moves from one type to the other with it), a listing gains
+    # views and favourites.
+    "vinted_purchase": ("Statut", "Dernière mise à jour"),
+    "vinted_sale": ("Statut", "Dernière mise à jour"),
+    "vinted_cancelled_order": ("Statut", "Dernière mise à jour"),
+    "vinted_listing": ("Vues", "Favoris", "État"),
+    "vinted_conversation": ("Messages système",),
     "airbnb_review_received": ("Séjour", "Logement"),
     # Doctolib: a later export can close, cancel or mark missed an
     # appointment, and lengthen or shorten it; a reminder gets done or

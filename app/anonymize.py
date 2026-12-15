@@ -36,7 +36,7 @@ from faker import Faker
 from lxml import etree
 
 from app.database import anonymized_artifact, anonymized_dir
-from app.importers import airbnb, aliexpress, booking, discord, doctolib, linkedin, netflix, uber, xlsx, zalando
+from app.importers import airbnb, aliexpress, booking, discord, doctolib, linkedin, netflix, uber, vinted, xlsx, zalando
 
 logger = logging.getLogger(__name__)
 
@@ -774,8 +774,27 @@ def _doctolib_value(anonymizer: "Anonymizer", key: str, value: Any) -> Any:
     return _GENERIC
 
 
+def _vinted_value(anonymizer: "Anonymizer", key: str, value: Any) -> Any:
+    """A Vinted page's microdata value (app/importers/vinted.py), by its
+    itemprop: the export's own vocabulary -- "Aucune donnée", which tells a
+    sale from a purchase, "Toi", a status, a size, a brand -- is kept; a login
+    is replaced by the same fake one everywhere, so the owner is still told
+    apart from the members they dealt with."""
+    if not isinstance(value, str):
+        return _GENERIC
+    text = " ".join(value.split())
+    if text in vinted.KEPT_VALUES:
+        return value
+    if key in vinted.LOGIN_PROPS:
+        return anonymizer._remember("vinted-login:" + text, anonymizer._faker.user_name)
+    if key in vinted.VOCABULARY_PROPS and len(text) <= 40 and not any(c.isdigit() for c in text) or (
+            key in ("rating", "views_count", "favourite_count", "system_message_count") and text.isdigit()):
+        return value
+    return _GENERIC
+
+
 _JSON_VALUE_RULES = {"booking": _booking_value, "airbnb": _airbnb_value, "discord": _discord_value,
-                     "doctolib": _doctolib_value}
+                     "doctolib": _doctolib_value, "vinted": _vinted_value}
 _JSON_KEY_RULES = {"discord": _discord_key}
 _DISCORD_DIR_RE = re.compile(r"^(c?)(\d{15,21})$")
 
@@ -942,6 +961,18 @@ def _html_attribute(anonymizer: Anonymizer, paths: PathAnonymizer, name: str, va
     return _html_value(anonymizer, value) if value.strip() else value
 
 
+def _html_microdata(anonymizer: Anonymizer, element, text: str) -> Optional[str]:
+    """A platform's own rule for the value of a microdata field (its itemprop
+    is the key, as in JSON), or None to leave it to the generic HTML rules."""
+    key = element.get("itemprop")
+    if not key or anonymizer._json_rule is None or not text.strip():
+        return None
+    replaced = anonymizer._json_rule(anonymizer, key, text.strip())
+    if replaced is _GENERIC:
+        return None
+    return text[:len(text) - len(text.lstrip())] + replaced + text[len(text.rstrip()):]
+
+
 def _anonymize_html(anonymizer: Anonymizer, paths: PathAnonymizer, data: bytes) -> bytes:
     """Same page, same tags, same labels (column names, titles): every piece
     of text that is not a label, and every attribute that is not layout, is
@@ -964,7 +995,7 @@ def _anonymize_html(anonymizer: Anonymizer, paths: PathAnonymizer, data: bytes) 
         if tag == "script":
             element.text = ""
         elif tag != "style" and element.text and tag not in HTML_LABEL_TAGS:
-            element.text = _html_text(anonymizer, element.text)
+            element.text = _html_microdata(anonymizer, element, element.text) or _html_text(anonymizer, element.text)
         if element.tail:
             # A tail belongs to the parent's content, so it is the parent's
             # tag that says whether it is a label.
@@ -978,6 +1009,11 @@ def _anonymize_html(anonymizer: Anonymizer, paths: PathAnonymizer, data: bytes) 
                 continue
             if tag == "meta" and name.lower() == "name":
                 continue
+            if tag == "meta" and name.lower() == "content":
+                kept = _html_microdata(anonymizer, element, value)
+                if kept is not None:
+                    element.set(name, kept)
+                    continue
             element.set(name, _html_attribute(anonymizer, paths, name.lower(), value))
     return lxml.html.tostring(tree, encoding="utf-8", doctype=tree.docinfo.doctype)
 

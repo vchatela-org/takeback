@@ -103,6 +103,7 @@ CATALOGS: Dict[str, Dict[str, str]] = {
         "export.airbnb": "Compte › Confidentialité › Demander vos données personnelles",
         "export.discord": "Paramètres › Données et confidentialité › Demander toutes mes données",
         "export.doctolib": "Contacter le support › Demande liée au compte › Demander l'export de mes données",
+        "export.vinted": "Paramètres › Paramètres de confidentialité › Télécharger les données du compte",
     },
     "en": {
         "a11y.close": "Close",
@@ -150,6 +151,7 @@ CATALOGS: Dict[str, Dict[str, str]] = {
         "export.airbnb": "Account › Privacy › Request your personal data",
         "export.discord": "Settings › Data & Privacy › Request all of my data",
         "export.doctolib": "Contact support › Account-related request › Ask for an export of your data",
+        "export.vinted": "Settings › Privacy settings › Download account data",
     },
 }
 
@@ -243,6 +245,18 @@ TYPE_LABELS: Dict[str, Dict[str, str]] = {
         "airbnb_wishlist_item": "Saved to a list",
         "airbnb_support_email": "Support e-mail",
         "airbnb_account": "Account",
+        # Vinted.
+        "vinted_purchase": "Purchase",
+        "vinted_sale": "Sale",
+        "vinted_cancelled_order": "Cancelled order",
+        "vinted_payout": "Payout",
+        "vinted_listing": "Listing",
+        "vinted_favourite": "Favourite",
+        "vinted_review": "Review given",
+        "vinted_review_received": "Review received",
+        "vinted_conversation": "Conversation",
+        "vinted_saved_search": "Saved search",
+        "vinted_account": "Account",
         # Doctolib.
         "doctolib_appointment": "Appointment",
         "doctolib_patient": "Patient profile",
