@@ -108,11 +108,20 @@ VOLATILE_FIELDS = {
                        "Mode de paiement"),
     "airbnb_review": ("Séjour", "Ville", "Pays"),
     "airbnb_review_received": ("Séjour", "Logement"),
+    # Doctolib: a later export can close, cancel or mark missed an
+    # appointment, and lengthen or shorten it; a reminder gets done or
+    # deleted; a consent answered; a visit cut by the export grows
+    # (app/importers/doctolib.py).
+    "doctolib_appointment": ("Statut", "Durée"),
+    "doctolib_health_reminder": ("Statut", "Fait parce que", "Fait le", "Supprimé le"),
+    "doctolib_consent": ("Réponse",),
+    "doctolib_visit": ("Adresse IP", "Requêtes", "Durée", "Rubriques", "Version de l'application"),
 }
 # Item types dated by their latest occurrence rather than their creation (a
 # LinkedIn Learning course is dated by its last viewing): that date moves
 # from one export to the next, so it stays out of the fingerprint too.
-VOLATILE_TIMESTAMP_TYPES = {"learning_course"}
+# A Doctolib reminder is dated by when it was done or deleted, if ever.
+VOLATILE_TIMESTAMP_TYPES = {"learning_course", "doctolib_health_reminder"}
 
 # "*" for a source whose records are filled in progressively: every field
 # can be rewritten between two exports, so only the record's identity -- the

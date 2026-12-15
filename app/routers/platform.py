@@ -8,7 +8,7 @@ panel): "I spent a lot in Kitchen" -> what exactly.
 """
 import json
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Optional
 from urllib.parse import urlencode
 
@@ -846,6 +846,70 @@ def rides(
         "weekday_names": stats.WEEKDAY_NAMES_FR,
     })
     return templates.TemplateResponse(request, "platform/rides.html", ctx)
+
+
+# ────────────────────────────────────────────────
+# Rendez-vous (Doctolib): appointments held, with whom, for whom, to come
+# ────────────────────────────────────────────────
+
+def _now() -> datetime:
+    """Now, in UTC like every stored timestamp: what tells an appointment
+    held from one to come."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+@router.get("/appointments", response_class=HTMLResponse)
+def appointments(
+    source: str, request: Request,
+    granularity: str = "year", date_from: Optional[str] = None, date_to: Optional[str] = None,
+    include_1970: bool = False,
+    db: Session = Depends(get_db),
+):
+    ctx = _page(request, db, source, "appointments", include_1970)
+    if ctx is None:
+        return _to_overview(source)
+    granularity = _granularity(granularity, "year")
+    now = _now()
+
+    all_rows = crud.get_dashboard_rows(db, source, stats.APPOINTMENT_ITEM_TYPES, include_1970=include_1970)
+    rows = stats.in_period(all_rows, parse_date(date_from), parse_date(date_to, end_of_day=True))
+    dashboard = stats.build_appointment_dashboard(rows, granularity, now)
+    # Its dates are not JSON: kept out of what the chart script receives.
+    upcoming = dashboard.pop("upcoming")
+    held = dashboard["held"]
+
+    ctx.update(_period_context(date_from, date_to, _years_of(all_rows)))
+    ctx.update({
+        "granularity": granularity,
+        "dashboard": dashboard,
+        "upcoming": upcoming,
+        "specialties": stats.build_appointment_ranking(rows, "specialty", now),
+        "practitioners": stats.build_appointment_ranking(rows, "practitioner", now),
+        "patients": stats.build_appointment_ranking(rows, "patient", now, limit=None),
+        "total_minutes_label": stats.format_duration_minutes(dashboard["total_minutes"]),
+        "avg_minutes": round(dashboard["total_minutes"] / held) if held else None,
+    })
+    return templates.TemplateResponse(request, "platform/appointments.html", ctx)
+
+
+@router.get("/appointments/panel", response_class=HTMLResponse)
+def appointments_panel(
+    source: str, request: Request,
+    by: Optional[str] = None, value: Optional[str] = None, state: Optional[str] = None,
+    date_from: Optional[str] = None, date_to: Optional[str] = None,
+    include_1970: bool = False, db: Session = Depends(get_db),
+):
+    """The appointments behind a ranking row (`by` specialty, practitioner
+    or patient, and its `value`), a bar of the chart (a period, and its
+    patient) or a KPI (`state`). Selected in Python: whether one is held or
+    to come depends on today, and who it was for is a field."""
+    rows = crud.get_dashboard_rows(db, source, stats.APPOINTMENT_ITEM_TYPES, include_1970=include_1970)
+    ids = stats.select_appointments(rows, _now(), by, value, state,
+                                    parse_date(date_from), parse_date(date_to, end_of_day=True))
+    return _items_panel_response(
+        request, crud.get_items_by_ids(db, ids[:PANEL_LIMIT]), len(ids),
+        browse_url=f"/browse?source={source}&item_type={stats.APPOINTMENT_ITEM_TYPES[0]}",
+    )
 
 
 # ────────────────────────────────────────────────
