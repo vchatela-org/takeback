@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.16.0](https://github.com/vchatela-org/takeback/compare/v1.15.1...v1.16.0) (2026-12-15)
+
+
+### Features
+
+* **vinted:** import Vinted's data export ([#117](https://github.com/vchatela-org/takeback/issues/117)) ([873c672](https://github.com/vchatela-org/takeback/commit/873c672d346d0e54bc0b0473d5a1542822574c3d))
+
 ## [1.15.1](https://github.com/vchatela-org/takeback/compare/v1.15.0...v1.15.1) (2026-12-15)
 
 
