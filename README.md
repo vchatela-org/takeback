@@ -179,8 +179,16 @@ replaced, *except* a handful of technical fields the app itself needs to work:
   except the fixed category names specific to Facebook/Instagram/Google
   (`messages`, `inbox`, `Google Photos`...) and the file names import modules
   need to work (`your_posts_1.json`, `message_1.json`, `MyActivity.json`...);
-- **unrecognised `.html`/`.txt` files** (common in Google Takeout) → their
-  content emptied entirely, as a precaution, rather than partially filtered;
+- **`.html` pages** (Vinted's export is only HTML) → tags, layout attributes
+  (`class`, `colspan`...) and labels kept (`<title>`, headings, `<th>`, `<dt>`,
+  `<label>`, `<caption>`), so the page still says which value is which; every
+  other text and attribute replaced the JSON way: dates shifted in their own
+  shape, amounts and ids replaced by others of the same shape (currency and
+  thousands separator kept), e-mails by fake ones, the rest by sentences; links
+  to another file of the export still point to it, other links become fake
+  URLs; scripts and comments emptied;
+- **`.txt`, `.pdf` and other unrecognised files** → their content emptied
+  entirely, as a precaution, rather than partially filtered;
 - **`.csv` files** → headers kept (structural), cells replaced; the "Notes:"
   preamble LinkedIn puts before the `Connections.csv` header is kept in its
   shape (the note itself replaced), so that the header stays a header;
@@ -189,7 +197,7 @@ replaced, *except* a handful of technical fields the app itself needs to work:
   `Activity` telemetry runs to gigabytes) → rewritten line by line and cut to a
   sample: the first 5,000 lines, plus the first 10 of every `event_type`, so a
   rare event is still there; the warnings say how many lines were kept;
-- **any other `.json` or `.csv` over 128 MB** → emptied with a warning rather
+- **any other `.json`, `.csv` or `.html` over 128 MB** → emptied with a warning rather
   than read into memory.
 
 Some platforms get rules of their own on top, so the copy still imports the

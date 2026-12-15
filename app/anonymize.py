@@ -31,7 +31,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
 
+import lxml.html
 from faker import Faker
+from lxml import etree
 
 from app.database import anonymized_artifact, anonymized_dir
 from app.importers import airbnb, aliexpress, booking, discord, doctolib, linkedin, netflix, uber, xlsx, zalando
@@ -821,6 +823,150 @@ def _anonymize_aliexpress_workbook(anonymizer: Anonymizer, path: Path) -> bytes:
     return xlsx.write_workbook(sheets)
 
 
+# ────────────────────────────────────────────────
+# HTML (Vinted's export is a set of HTML pages, one per category)
+# ────────────────────────────────────────────────
+
+HTML_EXTENSIONS = {".html", ".htm"}
+# Elements whose text is a label of the export's layout (a column name, a
+# section title), not the person's data: kept, so the anonymized copy still
+# tells which value is which -- exactly what an importer has to match on.
+# Everything else is default-deny, like JSON values.
+HTML_LABEL_TAGS = {"title", "h1", "h2", "h3", "h4", "h5", "h6", "th", "caption", "legend", "label", "dt"}
+# Attributes that only describe the layout; any other one (href, src, alt,
+# title, value, content, data-*...) can carry personal data and is replaced.
+HTML_LAYOUT_ATTRIBUTES = {
+    "class", "style", "type", "colspan", "rowspan", "scope", "lang", "dir", "charset", "rel",
+    "width", "height", "align", "valign", "border", "cellpadding", "cellspacing", "http-equiv", "media",
+}
+# <meta name="..." content="...">: the content is kept for these only.
+HTML_META_KEPT = {"viewport", "charset", "color-scheme"}
+_HTML_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
+_HTML_LONG_ID_RE = re.compile(r"^\d{6,}$")
+# "12,50 €", "€12.50", "-3.00 EUR", "1 234,00 €": a number with an optional
+# currency on either side. The currency is kept, the number replaced.
+_HTML_AMOUNT_RE = re.compile(
+    r"^(?P<pre>[-+]?\s*(?:[€$£]|EUR|USD|GBP)?\s*)(?P<num>\d[\d\s.,\u202f\u00a0]*\d|\d)(?P<post>\s*(?:[€$£]|EUR|USD|GBP)?)$",
+    re.IGNORECASE,
+)
+_HTML_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?( UTC)?$")
+_HTML_FR_DATE_RE = re.compile(r"^(\d{2})/(\d{2})/(\d{4})(?: (\d{2}):(\d{2})(?::(\d{2}))?)?$")
+
+
+def _html_text(anonymizer: Anonymizer, text: str) -> str:
+    """One text node of a page: a date is shifted, an amount or an id gets a
+    fake one of the same shape, an e-mail a fake address, anything else a
+    sentence of about the same length. Surrounding whitespace is kept."""
+    stripped = text.strip()
+    if not stripped:
+        return text
+    lead = text[:len(text) - len(text.lstrip())]
+    trail = text[len(text.rstrip()):]
+    return lead + _html_value(anonymizer, stripped) + trail
+
+
+def _html_value(anonymizer: Anonymizer, value: str) -> str:
+    if _HTML_ISO_DATE_RE.match(value):
+        shifted = anonymizer._jitter_timestamp(value.replace(" UTC", ""))
+        if value.endswith(" UTC") and not shifted.endswith(" UTC"):
+            shifted += " UTC"
+        # fromisoformat writes a "T": keep the page's own separator.
+        if "T" not in value and "T" in shifted:
+            shifted = shifted.replace("T", " ", 1)
+        return shifted
+    match = _HTML_FR_DATE_RE.match(value)
+    if match:
+        day, month, year, hour, minute, second = match.groups()
+        try:
+            dt = datetime(int(year), int(month), int(day), int(hour or 0), int(minute or 0), int(second or 0))
+        except ValueError:
+            dt = None  # not day/month: maybe month/day, below
+        if dt is not None:
+            fmt = "%d/%m/%Y" + (" %H:%M" if hour else "") + (":%S" if second else "")
+            return (dt + anonymizer._day_offset).strftime(fmt)
+    text_date = anonymizer._shift_text_date(value)
+    if text_date:
+        return text_date
+    if _HTML_EMAIL_RE.match(value):
+        return anonymizer._pseudo_contact("email", value)
+    if re.match(r"^(19|20)\d{2}$", value):
+        return anonymizer._jitter_timestamp(value)  # a bare year, shifted with the dates
+    if _HTML_LONG_ID_RE.match(value):
+        return anonymizer._pseudo_id(value)
+    match = _HTML_AMOUNT_RE.match(value)
+    if match:
+        number = match.group("num")
+        compact = re.sub(r"[\s\u202f\u00a0]", "", number)
+        # A French decimal comma ("12,50") reads as a decimal point.
+        decimal_comma = re.search(r",\d{1,2}$", compact) is not None
+        plain = compact.replace(".", "").replace(",", ".") if decimal_comma else compact.replace(",", "")
+        fake = anonymizer._pseudo_amount(plain)
+        whole, _, cents = fake.partition(".")
+        # The page's own thousands separator ("1 234,00", "1,234.00"), if any.
+        decimal_mark = "," if decimal_comma else "."
+        integer_part = number.rsplit(decimal_mark, 1)[0] if cents else number
+        group = re.search(r"\d([^\d])\d{3}$", integer_part.strip())
+        if group and group.group(1) != decimal_mark:
+            whole = f"{int(whole):,}".replace(",", group.group(1))
+        fake = whole + (decimal_mark + cents if cents else "")
+        return match.group("pre") + fake + match.group("post")
+    return anonymizer._pseudo_text(value)
+
+
+def _html_attribute(anonymizer: Anonymizer, paths: PathAnonymizer, name: str, value: str) -> str:
+    if name in ("href", "src"):
+        if value.startswith("#"):
+            return value
+        if not re.match(r"^[a-z][a-z0-9+.-]*:", value, re.IGNORECASE):
+            # A link to another file of the export (a photo, an invoice):
+            # renamed like the file itself, so it still resolves.
+            return paths.rename_relpath(value)
+        if value.lower().startswith("mailto:"):
+            return "mailto:" + anonymizer._pseudo_contact("email", value[7:])
+        return anonymizer._remember(value, lambda: anonymizer._faker.url())
+    return _html_value(anonymizer, value) if value.strip() else value
+
+
+def _anonymize_html(anonymizer: Anonymizer, paths: PathAnonymizer, data: bytes) -> bytes:
+    """Same page, same tags, same labels (column names, titles): every piece
+    of text that is not a label, and every attribute that is not layout, is
+    replaced -- the default-deny model of JSON values, applied to a page."""
+    if not data.strip():
+        return b""
+    tree = lxml.html.parse(io.BytesIO(data))
+    root = tree.getroot()
+    if root is None:
+        return b""
+    for element in root.iter():
+        if isinstance(element, etree._Comment):
+            element.text = ""
+            if element.tail:
+                element.tail = _html_text(anonymizer, element.tail)
+            continue
+        if not isinstance(element.tag, str):
+            continue
+        tag = element.tag.lower()
+        if tag == "script":
+            element.text = ""
+        elif tag != "style" and element.text and tag not in HTML_LABEL_TAGS:
+            element.text = _html_text(anonymizer, element.text)
+        if element.tail:
+            # A tail belongs to the parent's content, so it is the parent's
+            # tag that says whether it is a label.
+            parent = element.getparent()
+            parent_tag = parent.tag.lower() if parent is not None and isinstance(parent.tag, str) else ""
+            if parent_tag not in HTML_LABEL_TAGS:
+                element.tail = _html_text(anonymizer, element.tail)
+        is_kept_meta = tag == "meta" and (element.get("name") or "").lower() in HTML_META_KEPT
+        for name, value in list(element.attrib.items()):
+            if name.lower() in HTML_LAYOUT_ATTRIBUTES or (is_kept_meta and name.lower() == "content"):
+                continue
+            if tag == "meta" and name.lower() == "name":
+                continue
+            element.set(name, _html_attribute(anonymizer, paths, name.lower(), value))
+    return lxml.html.tostring(tree, encoding="utf-8", doctype=tree.docinfo.doctype)
+
+
 def _new_relpath(anonymizer: Anonymizer, paths: PathAnonymizer, rel: str, source_key: Optional[str]) -> str:
     new_rel = paths.rename_relpath(rel)
     if source_key == "linkedin":
@@ -943,6 +1089,14 @@ def _anonymize_one_file(zf: zipfile.ZipFile, anonymizer: Anonymizer, paths: Path
         zf.writestr(new_rel, PLACEHOLDER_MEDIA_BYTES)
         return
 
+    if suffix in HTML_EXTENSIONS:
+        if path.stat().st_size > MAX_IN_MEMORY_FILE_BYTES:
+            raise FileTooLarge(
+                f"{path.stat().st_size // (1024 * 1024)} Mo, trop gros pour être anonymisé en mémoire : laissé vide"
+            )
+        zf.writestr(new_rel, _anonymize_html(anonymizer, paths, path.read_bytes()))
+        return
+
     if suffix == ".csv":
         try:
             escapechar = linkedin.csv_escapechar(path) if source_key == "linkedin" else None
@@ -965,7 +1119,7 @@ def _anonymize_one_file(zf: zipfile.ZipFile, anonymizer: Anonymizer, paths: Path
         except Exception:
             pass
 
-    # Unknown file type (including .html/.txt, and large binary archives
+    # Unknown file type (including .txt/.pdf, and large binary archives
     # like a Gmail .mbox export, all of which can carry large amounts of
     # free-form personal content): keep the entry so folder layout /
     # detect() heuristics still work, but never carry its real content --
