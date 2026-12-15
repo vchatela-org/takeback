@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Rendez-vous — {{ platform.label }}{% endblock %}
+
+{% set d = dashboard %}
+{% set panel = '/p/' ~ platform.key ~ '/appointments/panel' %}
+
+{% macro appointment_ranking(title, hint, entries, by) -%}
+<div class="card chart-card h-100">
+  <div class="card-body">
+    <div class="chart-head">
+      <div>
+        <h2 class="chart-title">{{ title }}</h2>
+        <p class="chart-hint">{{ hint }}</p>
+      </div>
+    </div>
+    <ol class="rank-list">
+      {% set top_max = entries[0].count if entries else 0 %}
+      {% for e in entries %}
+      <li>
+        <a class="rank-row" href="#"
+           data-drill-url="{{ url_with(request, panel, by=by, value=e.label, granularity=None) }}"
+           data-drill-title="{{ e.label }}" data-drill-subtitle="{{ e.count | num }} rendez-vous">
+          <span class="rank-label" title="{{ e.label }}">{{ e.label }}</span>
+          <span class="num fw-semibold">{{ e.count | num }}</span>
+          <span class="small text-muted">{{ e.last | date_fr if e.last else "" }}</span>
+          <span></span>
+          <span class="rank-bar"><span style="width: {{ (e.count / top_max * 100) if top_max else 0 }}%"></span></span>
+        </a>
+      </li>
+      {% endfor %}
+    </ol>
+  </div>
+</div>
+{%- endmacro %}
+
+{% block content %}
+{% include "platform/_header.html" %}
+
+{% call m.filter_bar(request, date_from, date_to, years, granularity, undated) %}{% endcall %}
+
+{% if d.held == 0 and d.upcoming_count == 0 and d.missed == 0 and d.canceled == 0 %}
+<div class="card">
+  <div class="card-body empty-state">
+    <i class="bi bi-calendar2-heart"></i>
+    <p class="mt-2 mb-0">Aucun rendez-vous sur cette période.</p>
+  </div>
+</div>
+{% else %}
+
+<div class="row row-cols-1 row-cols-sm-2 row-cols-xl-4 g-3 mb-4">
+  <div class="col">
+    <a class="text-reset text-decoration-none" href="#"
+       data-drill-url="{{ url_with(request, panel, state='held', granularity=None) }}"
+       data-drill-title="Rendez-vous passés" data-drill-subtitle="{{ d.held | num }} rendez-vous">
+    {{ m.kpi("Rendez-vous", d.held | num, icon="bi-calendar2-check",
+             sub=((d.patients | num) ~ " patient(s)") if d.patients > 1 else None,
+             tooltip="Les rendez-vous passés, ni annulés ni manqués. Un rendez-vous confirmé que le praticien n'a jamais clôturé compte comme honoré : la plupart ne clôturent pas les leurs.") }}
+    </a>
+  </div>
+  <div class="col">{{ m.kpi("Praticiens", d.practitioners | num, icon="bi-person-badge",
+                            sub=(d.specialties | num) ~ " spécialité(s)",
+                            tooltip="Un centre où aucun praticien n'est nommé (vaccination, opticien...) compte sous sa spécialité.") }}</div>
+  <div class="col">{{ m.kpi("Temps en consultation", total_minutes_label, icon="bi-stopwatch",
+                            sub=("≈ " ~ avg_minutes ~ " min par rendez-vous") if avg_minutes else None,
+                            tooltip="La durée réservée de chaque rendez-vous passé, pas le temps réellement passé.") }}</div>
+  <div class="col">
+    <a class="text-reset text-decoration-none" href="#"
+       data-drill-url="{{ url_with(request, panel, state='upcoming', granularity=None) }}"
+       data-drill-title="Rendez-vous à venir" data-drill-subtitle="{{ d.upcoming_count | num }} rendez-vous">
+    {{ m.kpi("À venir", d.upcoming_count | num, icon="bi-calendar2-event",
+             sub=(((d.missed | num) ~ " absence(s)") if d.missed else "")
+                 ~ (", " if d.missed and d.canceled else "")
+                 ~ (((d.canceled | num) ~ " annulé(s)") if d.canceled else "") or None) }}
+    </a>
+  </div>
+</div>
+
+{% if upcoming %}
+<div class="card mb-4">
+  <div class="card-body">
+    <h2 class="chart-title">Prochains rendez-vous</h2>
+    <div class="table-responsive">
+      <table class="table table-sm align-middle mb-0">
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Patient</th>
+            <th>Praticien</th>
+            <th>Spécialité</th>
+            <th>Motif</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for a in upcoming %}
+          <tr>
+            <td class="text-nowrap">{{ a.fields["Début"] or (a.ts | date_fr(with_time=True)) }}</td>
+            <td>{{ a.fields["Patient"] or "—" }}</td>
+            <td>{{ a.fields["Praticien"] or "—" }}</td>
+            <td>{{ a.fields["Spécialité"] or "—" }}</td>
+            <td class="small text-muted">{{ a.fields["Motif"] or "—" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{% if d.held %}
+<div class="row g-3 mb-4">
+  <div class="col-xl-7">
+    {{ m.chart_card("appointmentsChart", "Rendez-vous passés",
+                    hint=("Par patient. " if d.series | length > 1 else "") ~ "Cliquez sur une barre pour voir les rendez-vous.",
+                    height=320, values_toggle=True) }}
+  </div>
+  <div class="col-xl-5">
+    {{ appointment_ranking("Par spécialité", "Les rendez-vous passés, par spécialité. Cliquez pour les voir.", specialties, "specialty") }}
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-xl-{{ 6 if patients | length > 1 else 12 }}">
+    {{ appointment_ranking("Par praticien", "Les praticiens les plus vus. Cliquez pour voir les rendez-vous.", practitioners, "practitioner") }}
+  </div>
+  {% if patients | length > 1 %}
+  <div class="col-xl-6">
+    {{ appointment_ranking("Par patient", "Le titulaire du compte et les proches pour qui il prend rendez-vous.", patients, "patient") }}
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/chart.umd.min.js"></script>
+<script>
+(function () {
+  var data = {{ dashboard | tojson }};
+  var panel = {{ panel | tojson }};
+  if (!data.held) { return; }
+
+  function drill(index, series) {
+    var range = data.ranges[index];
+    var params = { state: 'held', date_from: range[0], date_to: range[1] };
+    if (series && series.slot !== 'other' && data.series.length > 1) {
+      params.by = 'patient';
+      params.value = series.label;
+    }
+    return {
+      url: TB.url(panel, params),
+      title: series && data.series.length > 1 ? 'Rendez-vous — ' + series.label : 'Rendez-vous',
+      subtitle: data.labels[index],
+    };
+  }
+
+  TB.bar('appointmentsChart', {
+    labels: data.labels, series: data.series, stacked: true, kind: 'number', drill: drill,
+  });
+})();
+</script>
+{% endblock %}

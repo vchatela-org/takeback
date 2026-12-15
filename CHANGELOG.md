@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.15.0](https://github.com/vchatela-org/takeback/compare/v1.14.0...v1.15.0) (2026-12-14)
+
+
+### Features
+
+* **imports:** ask for an encrypted archive's password (Doctolib) ([#113](https://github.com/vchatela-org/takeback/issues/113)) ([451c0ff](https://github.com/vchatela-org/takeback/commit/451c0ffef26b15a3b17918f255772f4220306673))
+
+## [1.14.0](https://github.com/vchatela-org/takeback/compare/v1.13.2...v1.14.0) (2026-12-14)
+
+
+### Features
+
+* **doctolib:** import Doctolib's data export and add a Rendez-vous tab ([#111](https://github.com/vchatela-org/takeback/issues/111)) ([592978e](https://github.com/vchatela-org/takeback/commit/592978e1ce283d14dae7414caaade46cd3df1e37))
+
 ## [1.13.2](https://github.com/vchatela-org/takeback/compare/v1.13.1...v1.13.2) (2026-12-10)
 
 

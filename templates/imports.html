@@ -27,6 +27,16 @@
         <input type="file" id="uploadFiles" accept=".zip" multiple class="visually-hidden" />
       </label>
       <ul id="uploadList" class="list-unstyled small mt-3 mb-0" hidden></ul>
+      <div class="mt-3" style="max-width: 28rem;">
+        <label for="uploadPassword" class="form-label small fw-semibold mb-1">
+          <i class="bi bi-lock me-1"></i>Mot de passe de l'archive <span class="fw-normal text-muted">(si elle est chiffrée)</span>
+        </label>
+        <input type="password" id="uploadPassword" class="form-control form-control-sm" autocomplete="off" />
+        <div class="form-text">
+          L'export Doctolib arrive chiffré, avec son mot de passe dans un message à part. Il sert
+          seulement à l'extraction et n'est pas conservé.
+        </div>
+      </div>
       <div class="d-flex align-items-center gap-3 mt-3">
         <button type="submit" id="uploadSubmit" class="btn btn-primary" disabled>
           <i class="bi bi-upload me-1"></i>Importer
@@ -149,6 +159,7 @@
   const dropzone = document.getElementById('dropzone');
   const list = document.getElementById('uploadList');
   const submitBtn = document.getElementById('uploadSubmit');
+  const passwordInput = document.getElementById('uploadPassword');
   const progressWrap = document.getElementById('uploadProgress');
   const progressBar = document.getElementById('uploadProgressBar');
   const progressText = document.getElementById('uploadProgressText');
@@ -227,6 +238,7 @@
     progressWrap.hidden = false;
     submitBtn.disabled = true;
     input.disabled = true;
+    passwordInput.disabled = true;
 
     const totalBytes = files.reduce(function (sum, f) { return sum + f.size; }, 0);
     let sentBytes = 0;
@@ -247,7 +259,10 @@
       }
 
       setProgress(totalBytes, totalBytes, 'Fusion et lancement de l’analyse…');
-      const finalizeResp = await fetch('/imports/' + batch_id + '/finalize', { method: 'POST' });
+      // The password goes with this last request only, to the extraction.
+      const finalizeBody = new FormData();
+      if (passwordInput.value) finalizeBody.append('password', passwordInput.value);
+      const finalizeResp = await fetch('/imports/' + batch_id + '/finalize', { method: 'POST', body: finalizeBody });
       if (!finalizeResp.ok) throw new Error((await finalizeResp.json()).detail || 'Échec du lancement de l’analyse');
 
       window.location.href = '/imports/' + batch_id;
@@ -257,6 +272,7 @@
       errorBox.textContent = err.message || 'Une erreur est survenue pendant l’envoi.';
       submitBtn.disabled = false;
       input.disabled = false;
+      passwordInput.disabled = false;
     }
   });
 })();
