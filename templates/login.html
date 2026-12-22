@@ -1,0 +1,37 @@
+{# Stands alone, without base.html: its sidebar names the platforms that hold data. #}
+<!DOCTYPE html>
+<html lang="{{ locale() }}" data-bs-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ _('login.title') }} – Takeback</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0b0b'/%3E%3Cpath d='M8 11h16v3H8zm1 4h14v8a1 1 0 0 1-1 1H10a1 1 0 0 1-1-1zm4 2v2h6v-2z' fill='%23fff'/%3E%3C/svg%3E" />
+  <script>
+    (function () {
+      var theme = null;
+      try { theme = localStorage.getItem('tb-theme'); } catch (e) {}
+      if (!theme) theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-bs-theme', theme);
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/bootstrap.min.css" />
+  <link rel="stylesheet" href="/static/bootstrap-icons.min.css" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+<main class="d-flex align-items-center justify-content-center min-vh-100 p-3">
+  <form action="/login" method="post" class="card p-4 w-100" style="max-width: 360px">
+    <h1 class="h4 mb-4 d-flex align-items-center gap-2">
+      <span class="brand-mark"><i class="bi bi-archive"></i></span>Takeback
+    </h1>
+    {% if error %}<div class="alert alert-danger py-2" role="alert">{{ _(error) }}</div>{% endif %}
+    <input type="hidden" name="next" value="{{ next }}" />
+    <label class="form-label" for="username">{{ _('login.username') }}</label>
+    <input class="form-control mb-3" id="username" name="username" autocomplete="username" required autofocus />
+    <label class="form-label" for="password">{{ _('login.password') }}</label>
+    <input class="form-control mb-4" id="password" name="password" type="password" autocomplete="current-password" required />
+    <button class="btn btn-primary w-100">{{ _('login.submit') }}</button>
+  </form>
+</main>
+</body>
+</html>

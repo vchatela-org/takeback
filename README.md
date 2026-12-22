@@ -71,13 +71,26 @@ uvicorn app.main:app --reload
 The app is then available on http://localhost:8000
 The API documentation (Swagger, not linked from the UI): http://localhost:8000/docs
 
-### Takeback has no login
+### Protecting it
 
-There is no authentication and no user account: every visitor sees every
-imported item. Run it **locally**, or **behind an auth proxy** (Authelia,
-Authentik, oauth2-proxy, an nginx `auth_basic` block…) if it listens on
-anything but `localhost`. An archive you import is your entire history with a
-platform — treat the app as being as sensitive as the exports you feed it.
+By default there is no authentication: every visitor sees every imported item.
+Run it **locally**, **behind an auth proxy** (Authelia, Authentik,
+oauth2-proxy, an nginx `auth_basic` block…), or turn on the built-in login if
+it listens on anything but `localhost`. An archive you import is your entire
+history with a platform — treat the app as being as sensitive as the exports
+you feed it.
+
+The built-in login is a single account, set through the environment:
+
+| Variable | Effect |
+|---|---|
+| `TAKEBACK_AUTH_USERNAME`, `TAKEBACK_AUTH_PASSWORD` | A login page guards every page, the imported files (`/media`), the API and its docs. Set both or neither: the app refuses to start with only one. |
+| `TAKEBACK_API_KEY` | On top of the login, lets a script **read** `/api/` with `Authorization: Bearer <key>`. It can't import, delete, or open the pages. |
+
+A session lasts 30 days; changing the password signs every browser out. Five
+failed attempts from one address pause its logins for a minute (behind a
+reverse proxy, that address is the proxy's unless uvicorn is told to trust its
+headers). The login does not replace HTTPS: the password travels in the form.
 
 ### Docker
 
@@ -255,6 +268,8 @@ browser.
 | `TAKEBACK_DATA_DIR` | `./data` | Storage root (db / uploads / extracted imports) |
 | `TAKEBACK_DEBUG` | `false` | Debug mode |
 | `TAKEBACK_LANG` | `fr` | Language the UI is served in when the request asks for none (`fr`, `en`) |
+| `TAKEBACK_AUTH_USERNAME`, `TAKEBACK_AUTH_PASSWORD` | — | Built-in login, both or neither (see [Protecting it](#protecting-it)) |
+| `TAKEBACK_API_KEY` | — | Read-only key for `/api/`, needs the login |
 | `TAKEBACK_INFLUXDB_URL` | — | InfluxDB 1.x to feed for Grafana (e.g. `http://influxdb:8086`); without it, no push |
 | `TAKEBACK_INFLUXDB_USER` | — | `user` tag of every point (shared-database convention) |
 | `TAKEBACK_INFLUXDB_AUTH_USER` | — | HTTP basic auth user, when InfluxDB has `auth-enabled` (set with the password, or neither) |

@@ -5,9 +5,10 @@ from fastapi.staticfiles import StaticFiles
 
 from app import anonymize, i18n, processing, scheduler
 from app.__version__ import __version__
+from app.auth import auth, refuse
 from app.config import settings
 from app.database import init_db, imports_dir
-from app.routers import web, platform, imports_api, items_api, sync_api
+from app.routers import web, platform, imports_api, items_api, login, sync_api
 
 logging.basicConfig(
     level=logging.DEBUG if settings.debug else logging.INFO,
@@ -31,6 +32,14 @@ app = FastAPI(
 
 
 @app.middleware("http")
+async def _require_login(request: Request, call_next):
+    """Guards every route and both static mounts, /media included, when a login
+    is configured. Declared before the locale middleware, so it runs inside it:
+    the login page is served in the visitor's language."""
+    return await call_next(request) if auth.allows(request) else refuse(request)
+
+
+@app.middleware("http")
 async def _resolve_locale(request: Request, call_next):
     """Pick the language for this request once, before any handler renders.
 
@@ -49,6 +58,7 @@ async def _resolve_locale(request: Request, call_next):
 app.mount("/static", StaticFiles(directory="static"), name="static")
 app.mount("/media", StaticFiles(directory=str(imports_dir())), name="media")
 
+app.include_router(login.router)
 app.include_router(web.router)
 app.include_router(platform.router)
 app.include_router(imports_api.router)

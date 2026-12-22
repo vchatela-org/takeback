@@ -13,6 +13,13 @@ class Settings(BaseSettings):
     # (app/i18n.py). A browser's own preference is honoured ahead of it.
     lang: str = "fr"
 
+    # Optional login (app/auth.py): both or neither. Unset, the app is open to
+    # whoever can reach it, as documented in the README.
+    auth_username: Optional[str] = None
+    auth_password: Optional[SecretStr] = None
+    # Read-only access to /api/ for scripts, on top of the login.
+    api_key: Optional[SecretStr] = None
+
     # Budgets on untrusted archives (app/limits.py). An export split across
     # several zips is one import, so the per-file cap is not enough on its own:
     # the batch cap is what actually bounds a single import. The extraction cap

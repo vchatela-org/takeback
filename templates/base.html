@@ -77,6 +77,13 @@
     <div class="sidebar-footer">
       <span>v{{ app_version }}</span>
       <div class="d-flex gap-1">
+        {% if auth.enabled %}
+        <form action="/logout" method="post">
+          <button class="btn btn-sm btn-ghost" title="{{ _('logout') }}" aria-label="{{ _('logout') }}">
+            <i class="bi bi-box-arrow-right"></i>
+          </button>
+        </form>
+        {% endif %}
         <button type="button" class="btn btn-sm btn-ghost" data-tb-privacy-toggle aria-pressed="false"
                 title="{{ _('privacy.toggle') }}" aria-label="{{ _('privacy.toggle') }}">
           <i class="bi bi-eye-slash"></i>

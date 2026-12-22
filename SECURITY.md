@@ -14,13 +14,13 @@ Please include the affected version or commit, reproduction steps, and the impac
 
 ## Scope
 
-Takeback has no authentication of its own. It is meant to run locally, or behind an auth proxy — see "Running it" in the README. A deployment that exposes it directly to a network should be treated as a misconfiguration rather than a vulnerability, though a report is welcome if the README makes that unclear.
+Takeback has no authentication unless its optional login is configured. Without it, the app is meant to run locally, or behind an auth proxy — see "Protecting it" in the README. A deployment that exposes it directly to a network without either should be treated as a misconfiguration rather than a vulnerability, though a report is welcome if the README makes that unclear.
 
 An uploaded archive is untrusted input: extraction, file naming and the JSON/CSV/HTML parsers are all written to treat it that way. Anything that gets an uploaded file to escape the data directory, exhaust memory or disk, or execute code is in scope.
 
 ## Handling of secrets
 
-Takeback stores no credentials: it reads archives you provide and, optionally, writes numbers to InfluxDB. The one secret-bearing setting is `TAKEBACK_INFLUXDB_URL`, which may carry credentials in its userinfo — it is read from the environment and is never written to disk or into a rendered page.
+Takeback stores no credentials: it reads archives you provide and, optionally, writes numbers to InfluxDB. The secret-bearing settings are `TAKEBACK_INFLUXDB_URL`, which may carry credentials in its userinfo, `TAKEBACK_AUTH_PASSWORD` and `TAKEBACK_API_KEY` — they are read from the environment and are never written to disk or into a rendered page. With the login on, a random session-signing secret is kept in `data/db/session.key` (mode 0600).
 
 If you believe a secret has been committed here, report it privately using the link above rather than opening an issue.
 
