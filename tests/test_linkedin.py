@@ -83,7 +83,7 @@ FILES = {
     ),
     "Comments_123456789.csv": (
         "Date,Link,Message\n"
-        "2024-02-04 09:00:00,https://www.linkedin.com/feed/update/urn%3Ali%3Aactivity%3A2,\"Bravo pour ce \\\"projet\\\",\n"
+        "2024-02-04 09:00:00,https://www.linkedin.com/feed/update/urn%3Ali%3Aactivity%3A2,\"Bravo pour ce \\\"hackathon\\\",\n"
         "vraiment\"\n"
         "2024-02-05 10:00:00,https://www.linkedin.com/feed/update/urn%3Ali%3Aactivity%3A3,Merci\n"
     ),
@@ -242,7 +242,7 @@ def test_detected_on_a_suffixed_file_alone(tmp_path):
 
 def test_comments_with_backslash_escaped_quotes(items):
     first, second = by_type(items, "comment")
-    assert first.content == 'Bravo pour ce "projet",\nvraiment'
+    assert first.content == 'Bravo pour ce "hackathon",\nvraiment'
     assert (second.content, second.timestamp) == ("Merci", datetime(2024, 2, 5, 10, 0))
 
 
@@ -384,7 +384,8 @@ def test_anonymized_complete_export_keeps_its_comments_and_hides_the_member_id(e
     comments, = [n for n in names if n.startswith("Comments_")]
     rows = linkedin._read_csv(out / "files" / comments)
     assert len(rows) == 2 and all(linkedin._parse_date(r["Date"]) for r in rows)
-    assert "projet" not in (out / "files" / comments).read_text(encoding="utf-8")
+    # A word Faker's fr_FR sentences never contain, or this fails at random.
+    assert "hackathon" not in (out / "files" / comments).read_text(encoding="utf-8")
     # The anonymized copy still imports as a Complete export.
     assert len(by_type(linkedin.LinkedInImporter().parse(out / "files"), "comment")) == 2
 
