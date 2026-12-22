@@ -85,8 +85,8 @@ you feed it.
 | Local only | nothing | open | open |
 | Built-in login | username + password | login page | signed-in browser |
 | Built-in login + scripts | username + password + API key | login page | signed-in browser, or the key (read only) |
-| Auth proxy | nothing | the proxy | the proxy |
-| Auth proxy + scripts | API key | the proxy | the key only (read only) |
+| Auth proxy | nothing | the proxy | the proxy, scripts included if it signs machines in |
+| Auth proxy + API key | API key | the proxy | the key only (read only) |
 
 All of it goes through the environment:
 
@@ -98,16 +98,24 @@ All of it goes through the environment:
 **Behind an auth proxy** (Authentik, Authelia, oauth2-proxy…), leave the
 built-in login off, or visitors sign in twice. The proxy decides who gets in;
 Takeback reads no identity header from it, so make sure the app can't be
-reached around it. For scripts, set `TAKEBACK_API_KEY` **first**, then let the
-`/api/` prefix, and nothing else, skip the proxy's sign-in: without the key,
-`/api/` would be open. With the key set and no login, `/api/` is read-only for
-everyone; the pages don't use it, so importing and deleting from them still
-work.
+reached around it. Scripts have two ways in, one or the other since both use
+the `Authorization` header:
 
-With the built-in login, a session lasts 30 days; changing the password signs every browser out. Five
-failed attempts from one address pause its logins for a minute (behind a
-reverse proxy, that address is the proxy's unless uvicorn is told to trust its
-headers). The login does not replace HTTPS: the password travels in the form.
+- **The proxy signs them in**, if it can authenticate machines (Authentik: a
+  service account's app password as HTTP basic auth, or a `client_credentials`
+  token). Nothing to set in Takeback. The script gets all of `/api/`, imports
+  and deletions included.
+- **Takeback's key**, read only. Set `TAKEBACK_API_KEY` **first**, then let the
+  `/api/` prefix, and nothing else, skip the proxy's sign-in: without the key,
+  `/api/` would be open. With the key set and no login, `/api/` is read-only
+  for everyone; the pages don't use it, so importing and deleting from them
+  still work.
+
+With the built-in login, a session lasts 30 days; changing the password signs
+every browser out. Five failed attempts from one address pause its logins for a
+minute (behind a reverse proxy, that address is the proxy's unless uvicorn is
+told to trust its headers). The login does not replace HTTPS: the password
+travels in the form.
 
 ### Docker
 
