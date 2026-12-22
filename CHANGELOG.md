@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.16.1](https://github.com/vchatela-org/takeback/compare/v1.16.0...v1.16.1) (2026-12-22)
+
+
+### Dependencies
+
+* bump faker from 40.69.0 to 40.83.0 ([#127](https://github.com/vchatela-org/takeback/issues/127)) ([a3c4398](https://github.com/vchatela-org/takeback/commit/a3c4398960ca48f2dcbf3f90078256806ee08d49))
+* bump fastapi from 0.168.0 to 0.168.3 ([#126](https://github.com/vchatela-org/takeback/issues/126)) ([288e499](https://github.com/vchatela-org/takeback/commit/288e499d69648b20b5f76c50750dec9d04040e7d))
+* bump python from `fc403c2` to `9d944bb` ([#120](https://github.com/vchatela-org/takeback/issues/120)) ([04e339b](https://github.com/vchatela-org/takeback/commit/04e339ba5b28b9f442826d60e9073056f3c71c9f))
+* bump python-multipart from 0.0.34 to 0.0.37 ([#123](https://github.com/vchatela-org/takeback/issues/123)) ([0d29d4a](https://github.com/vchatela-org/takeback/commit/0d29d4a00655456a67d9db4535eee719c88bdd8d))
+* bump uvicorn from 0.56.0 to 0.58.0 ([#128](https://github.com/vchatela-org/takeback/issues/128)) ([5db67ff](https://github.com/vchatela-org/takeback/commit/5db67ff15bcf63c39bd682b9b88d34521efc5d01))
+
 ## [1.16.0](https://github.com/vchatela-org/takeback/compare/v1.15.1...v1.16.0) (2026-12-15)
 
 
