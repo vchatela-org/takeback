@@ -96,6 +96,15 @@ updates:
       time: "06:00"
       timezone: Europe/Paris
     open-pull-requests-limit: 5
+    # Actions released together move in one pull request. For CodeQL this is required:
+    # it refuses to run when init and analyze differ, so a bump of either alone is red.
+    groups:
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"
+      shared-workflows:
+        patterns:
+          - "vchatela-org/shared-workflows*"
     labels:
       - dependencies
       - github-actions
