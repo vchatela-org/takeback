@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.17.0](https://github.com/vchatela-org/takeback/compare/v1.16.1...v1.17.0) (2026-12-22)
+
+
+### Features
+
+* optional login and read-only API key ([#132](https://github.com/vchatela-org/takeback/issues/132)) ([b0e532d](https://github.com/vchatela-org/takeback/commit/b0e532d1539eb9d22f3bc83e92168bdbb8dae8f2))
+
 ## [1.16.1](https://github.com/vchatela-org/takeback/compare/v1.16.0...v1.16.1) (2026-12-22)
 
 
