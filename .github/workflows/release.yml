@@ -21,7 +21,7 @@ jobs:
   release:
     # Only here: a fork must not open release PRs, tag or publish images.
     if: github.repository == 'vchatela-org/takeback'
-    uses: vchatela-org/shared-workflows/.github/workflows/release-please.yml@c81941655ff82e565bed0339371b4f8efe11b343 # v1.5.0
+    uses: vchatela-org/shared-workflows/.github/workflows/release-please.yml@ff83bdb6c5eace2d2d51b50d889ce343210e9781 # v2.0.2
     with:
       # tests.yml too, so each release tag has its own test run.
       build_workflows: docker-build-push.yml tests.yml

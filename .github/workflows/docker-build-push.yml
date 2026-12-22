@@ -25,6 +25,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: vchatela-org/shared-workflows/.github/workflows/docker-build-push-ghcr.yml@c81941655ff82e565bed0339371b4f8efe11b343 # v1.5.0
+    uses: vchatela-org/shared-workflows/.github/workflows/docker-build-push-ghcr.yml@ff83bdb6c5eace2d2d51b50d889ce343210e9781 # v2.0.2
     with:
       image_name: takeback
