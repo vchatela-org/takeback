@@ -9,6 +9,7 @@ from fastapi.templating import Jinja2Templates
 
 from app import crud, i18n, importers, platforms, stats
 from app.__version__ import __version__
+from app.auth import auth
 from app.database import SessionLocal
 from app.importers.meta_common import humanize
 
@@ -117,6 +118,7 @@ def export_hint(platform) -> str:
 
 
 templates.env.globals.update(
+    auth=auth,
     app_version=__version__,
     platform=platforms.get,
     nav_platforms=nav_platforms,
