@@ -34,8 +34,9 @@ app = FastAPI(
 @app.middleware("http")
 async def _require_login(request: Request, call_next):
     """Guards every route and both static mounts, /media included, when a login
-    is configured. Declared before the locale middleware, so it runs inside it:
-    the login page is served in the visitor's language."""
+    is configured; `/api/` alone when only a key is. Declared before the locale
+    middleware, so it runs inside it: the login page is served in the visitor's
+    language."""
     return await call_next(request) if auth.allows(request) else refuse(request)
 
 

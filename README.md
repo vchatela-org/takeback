@@ -80,14 +80,31 @@ it listens on anything but `localhost`. An archive you import is your entire
 history with a platform — treat the app as being as sensitive as the exports
 you feed it.
 
-The built-in login is a single account, set through the environment:
+| Setup | What to set | Pages | `/api/` |
+|---|---|---|---|
+| Local only | nothing | open | open |
+| Built-in login | username + password | login page | signed-in browser |
+| Built-in login + scripts | username + password + API key | login page | signed-in browser, or the key (read only) |
+| Auth proxy | nothing | the proxy | the proxy |
+| Auth proxy + scripts | API key | the proxy | the key only (read only) |
+
+All of it goes through the environment:
 
 | Variable | Effect |
 |---|---|
 | `TAKEBACK_AUTH_USERNAME`, `TAKEBACK_AUTH_PASSWORD` | A login page guards every page, the imported files (`/media`), the API and its docs. Set both or neither: the app refuses to start with only one. |
-| `TAKEBACK_API_KEY` | On top of the login, lets a script **read** `/api/` with `Authorization: Bearer <key>`. It can't import, delete, or open the pages. |
+| `TAKEBACK_API_KEY` | Lets a script **read** `/api/` with `Authorization: Bearer <key>`. It can't import, delete, or open the pages. Works with the login or without it. |
 
-A session lasts 30 days; changing the password signs every browser out. Five
+**Behind an auth proxy** (Authentik, Authelia, oauth2-proxy…), leave the
+built-in login off, or visitors sign in twice. The proxy decides who gets in;
+Takeback reads no identity header from it, so make sure the app can't be
+reached around it. For scripts, set `TAKEBACK_API_KEY` **first**, then let the
+`/api/` prefix, and nothing else, skip the proxy's sign-in: without the key,
+`/api/` would be open. With the key set and no login, `/api/` is read-only for
+everyone; the pages don't use it, so importing and deleting from them still
+work.
+
+With the built-in login, a session lasts 30 days; changing the password signs every browser out. Five
 failed attempts from one address pause its logins for a minute (behind a
 reverse proxy, that address is the proxy's unless uvicorn is told to trust its
 headers). The login does not replace HTTPS: the password travels in the form.
@@ -269,7 +286,7 @@ browser.
 | `TAKEBACK_DEBUG` | `false` | Debug mode |
 | `TAKEBACK_LANG` | `fr` | Language the UI is served in when the request asks for none (`fr`, `en`) |
 | `TAKEBACK_AUTH_USERNAME`, `TAKEBACK_AUTH_PASSWORD` | — | Built-in login, both or neither (see [Protecting it](#protecting-it)) |
-| `TAKEBACK_API_KEY` | — | Read-only key for `/api/`, needs the login |
+| `TAKEBACK_API_KEY` | — | Read-only key for `/api/`, with the login or behind an auth proxy |
 | `TAKEBACK_INFLUXDB_URL` | — | InfluxDB 1.x to feed for Grafana (e.g. `http://influxdb:8086`); without it, no push |
 | `TAKEBACK_INFLUXDB_USER` | — | `user` tag of every point (shared-database convention) |
 | `TAKEBACK_INFLUXDB_AUTH_USER` | — | HTTP basic auth user, when InfluxDB has `auth-enabled` (set with the password, or neither) |

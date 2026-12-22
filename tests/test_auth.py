@@ -45,7 +45,8 @@ def test_open_by_default(tmp_path):
     assert not (tmp_path / "db" / "session.key").exists()
 
 
-@pytest.mark.parametrize("values", [{"auth_username": "jo"}, {"auth_password": "x"}, {"api_key": "k"}])
+@pytest.mark.parametrize("values", [{"auth_username": "jo"}, {"auth_password": "x"}, {"api_key": ""}, {"api_key": " \n"},
+                                    {"auth_username": "jo", "api_key": "k"}])
 def test_half_a_configuration_refuses_to_start(tmp_path, values):
     with pytest.raises(AuthConfigError):
         Auth(Settings(data_dir=str(tmp_path), **values))
@@ -134,6 +135,36 @@ def test_no_api_key_configured_accepts_none(tmp_path):
     configure(tmp_path, auth_username="jo", auth_password="x")
     c = TestClient(app, follow_redirects=False)
     assert c.get("/api/items/", headers={"Authorization": "Bearer "}).status_code == 401
+
+
+def test_api_key_alone_leaves_the_pages_to_the_auth_proxy(tmp_path):
+    configure(tmp_path, api_key="key-123\n")  # as mounted from a file
+    c = TestClient(app, follow_redirects=False)
+    # The pages, and what they post to, are the proxy's to guard.
+    for path in ("/", "/imports", "/browse", "/docs", "/static/style.css"):
+        assert c.get(path).status_code == 200, path
+    assert "/logout" not in c.get("/").text and c.get("/login").status_code == 404
+    assert c.post("/imports/999/delete").headers["location"] != "/login"
+    # /api/ may be let through by the proxy: only the key opens it, to read.
+    assert c.get("/api/items/", headers=KEY).status_code == 200
+    for headers in ({}, {"Authorization": "Bearer nope"}, {"Authorization": "Bearer "},
+                    {"X-authentik-username": "jo", "Remote-User": "jo"}):
+        assert c.get("/api/items/", headers=headers).status_code == 401, headers
+    for headers in ({}, KEY):
+        assert c.delete("/api/imports/999", headers=headers).status_code == 401
+        assert c.post("/api/sync/influxdb", headers=headers).status_code == 401
+    assert not (tmp_path / "db" / "session.key").exists()
+
+
+def test_guard_and_router_read_the_same_path(tmp_path):
+    configure(tmp_path, api_key="key-123")
+    c = TestClient(app, follow_redirects=False, root_path="/takeback")
+    assert c.get("/takeback/api/items/").status_code == 401
+    assert c.get("/takeback/api/items/", headers=KEY).status_code == 200
+    configure(tmp_path, auth_username="jo", auth_password="x")
+    c = TestClient(app, follow_redirects=False)
+    for host in ("x/static/", "x/login?", "x/login#"):
+        assert c.get("/imports", headers={"Host": host}).status_code == 303, host
 
 
 def test_htmx_and_form_posts_are_sent_to_the_login_page(client):

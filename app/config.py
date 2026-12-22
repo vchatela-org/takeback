@@ -17,7 +17,8 @@ class Settings(BaseSettings):
     # whoever can reach it, as documented in the README.
     auth_username: Optional[str] = None
     auth_password: Optional[SecretStr] = None
-    # Read-only access to /api/ for scripts, on top of the login.
+    # Read-only access to /api/ for scripts, with the login or behind an auth
+    # proxy: once set, /api/ is closed to anyone without the key (or a session).
     api_key: Optional[SecretStr] = None
 
     # Budgets on untrusted archives (app/limits.py). An export split across
