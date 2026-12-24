@@ -10,6 +10,7 @@ from sqlalchemy import func, text
 
 from app import dedup, processing
 from app.database import Base, SessionLocal, engine, new_batch_upload
+from app.importers import utils
 from app.models import ImportBatch, ImportStatus, Item
 
 
@@ -237,3 +238,116 @@ def test_fingerprints_of_an_older_version_are_recomputed_at_startup(db, monkeypa
     monkeypatch.setattr(dedup, "assign_fingerprints", lambda _db, batch_id: redone.append(batch_id))
     dedup.backfill(db)
     assert redone == []
+
+
+# ────────────────────────────────────────────────
+# A playlist filled in one go, a photo without an extension
+# ────────────────────────────────────────────────
+
+def kept_items(db, source, item_type):
+    db.expire_all()
+    return db.query(Item).filter(Item.source == source, Item.item_type == item_type, Item.is_duplicate.is_(False)).all()
+
+
+def wipe(db, source):
+    db.execute(text("DELETE FROM items WHERE source = :source"), {"source": source})
+    db.commit()
+
+
+def outdate(db, source):
+    db.execute(text("UPDATE items SET fingerprint = 'old-' || id, is_duplicate = 0 WHERE source = :source"),
+               {"source": source})
+    db.commit()
+
+
+def playlist(*ids, stamp="2025-01-03T10:00:00+00:00"):
+    return {"Takeout/YouTube et YouTube Music/playlists/Vidéos de Example.csv": csv_file(
+        "ID vidéo,Code temporel de création de la vidéo de la playlist", *[f"{i},{stamp}" for i in ids])}
+
+
+@pytest.mark.parametrize("stamp, first, second, expected", [
+    ("2025-01-03T10:00:00+00:00", "abc", "bc", "abc"),   # saved in one go, one removed since
+    ("", "a", "b", "ab"),                                # no date at all
+])
+def test_the_videos_of_a_playlist_are_told_apart(db, stamp, first, second, expected):
+    wipe(db, "google")
+    for names in (first, second):
+        import_zip(db, playlist(*[name * 11 for name in names], stamp=stamp))
+    assert sorted(i.title for i in kept_items(db, "google", "playlist_entry")) == [name * 11 for name in expected]
+
+
+def test_a_photo_without_an_extension_is_imported(db):
+    wipe(db, "google")
+    import_zip(db, {**playlist("bbbbbbbbbbb"), "Takeout/Google Photos/Album/2012-05-01.supplemental-metadata.json": {
+        "title": "2012-05-01", "photoTakenTime": {"timestamp": "1335830400"}, "url": "https://photos.google.com/x"}})
+    assert len(kept_items(db, "google", "photo")) == 1
+
+
+# ────────────────────────────────────────────────
+# The recompute at startup, cut short
+# ────────────────────────────────────────────────
+
+def test_a_stop_before_the_copies_are_elected_is_made_up_for_at_the_next_start(db, monkeypatch):
+    wipe(db, "reddit")
+    import_zip(db, reddit("192.0.2.1"))
+    import_zip(db, reddit(""))
+    outdate(db, "reddit")
+
+    def stop(*_args):
+        raise SystemExit
+    with monkeypatch.context() as patch:
+        patch.setattr(dedup, "refresh_duplicates", stop)
+        with pytest.raises(SystemExit):
+            dedup.backfill(db)
+    db.rollback()
+    dedup.backfill(db)
+    assert len(kept_items(db, "reddit", "comment")) == 1
+
+
+def test_a_stop_before_identical_records_are_told_apart_is_made_up_for(db, monkeypatch):
+    wipe(db, "instagram")
+    import_zip(db, {f"your_instagram_activity/messages/inbox/{name}/message_1.json": {"title": name, "messages": [
+        {"sender_name": "Jane Doe", "timestamp_ms": 1735732800123, "content": "Happy new year"}]}
+        for name in ("Sam", "Alex")})
+    assert len(kept_items(db, "instagram", "message")) == 2
+    outdate(db, "instagram")
+    execute = db.execute
+
+    def stop(statement, *args, **kwargs):
+        if "ROW_NUMBER" in str(statement):
+            raise SystemExit
+        return execute(statement, *args, **kwargs)
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "execute", stop)
+        with pytest.raises(SystemExit):
+            dedup.backfill(db)
+    db.rollback()
+    dedup.backfill(db)
+    dedup.refresh_duplicates(db, "instagram")
+    assert sorted(i.context for i in kept_items(db, "instagram", "message")) == ["Alex", "Sam"]
+
+
+def test_an_import_deleted_during_the_recompute_does_not_end_it(db, monkeypatch):
+    wipe(db, "reddit")
+    gone = import_zip(db, reddit("192.0.2.1"))
+    import_zip(db, reddit(""))
+    outdate(db, "reddit")
+    signature, deleted = dedup.item_signature, []
+
+    def delete_then_sign(*args):
+        if not deleted:
+            deleted.append(gone)
+            with SessionLocal() as other:
+                other.execute(text("DELETE FROM items WHERE batch_id = :batch"), {"batch": gone})
+                other.commit()
+        return signature(*args)
+    monkeypatch.setattr(dedup, "item_signature", delete_then_sign)
+    dedup.backfill(db)
+    assert len(kept_items(db, "reddit", "comment")) == 1
+
+
+def test_a_line_with_more_values_than_columns_is_logged(tmp_path, caplog):
+    path = tmp_path / "orders.csv"
+    path.write_text("name,amount\nCable, 2 m,3\nLamp,4\nSeparators,5,,\n")
+    assert [row["name"] for row in utils.csv_dict_rows(path)] == ["Cable", "Lamp", "Separators"]
+    assert "orders.csv: 1 line(s) with more values than columns" in caplog.text

@@ -1463,13 +1463,15 @@ class GoogleTakeoutImporter(BaseImporter):
         )
 
 
-_SIDECAR_RE = re.compile(r"^.+\.\w{2,5}\.(?P<suffix>s[a-z-]*)(?P<number>\(\d+\))?\.json$", re.IGNORECASE)
+_SIDECAR_RE = re.compile(
+    # A photo can have no extension: only a suffix cut short needs one before it.
+    r"^.+(?:\.supplemental-metadata|\.\w{2,5}\.(?P<suffix>s[a-z-]*))(?P<number>\(\d+\))?\.json$", re.IGNORECASE)
 
 
 def _sidecar_match(path: Path) -> Optional[re.Match]:
     """The name of a photo's metadata file, its suffix whole or cut short."""
     match = _SIDECAR_RE.match(path.name)
-    return match if match and "supplemental-metadata".startswith(match.group("suffix").lower()) else None
+    return match if match and "supplemental-metadata".startswith((match.group("suffix") or "").lower()) else None
 
 
 # ────────────────────────────────────────────────

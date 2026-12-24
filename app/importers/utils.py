@@ -1,10 +1,13 @@
 import csv
 import json
+import logging
 import os
 import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, Iterator, Optional, Tuple
+
+logger = logging.getLogger(__name__)
 
 
 def fix_mojibake(value: Any) -> Any:
@@ -37,11 +40,15 @@ def csv_dict_rows(path: Path) -> Iterator[Dict[str, str]]:
     """{column: cell} rows of a CSV with a header line, whatever the bytes in
     it. Cells past the last column (an unquoted comma in a value, a line of
     separators) are dropped: DictReader files them as a list under a None
-    key, which no importer expects among its strings."""
+    key, which no importer expects among its strings. When they held
+    something, the line's other values may be in the wrong columns: logged."""
+    shifted = 0
     with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as handle:
         for row in csv.DictReader(handle):
-            row.pop(None, None)
+            shifted += any(cell.strip() for cell in row.pop(None, None) or ())
             yield row
+    if shifted:
+        logger.warning("%s: %d line(s) with more values than columns, read as they are", path.name, shifted)
 
 
 MEDIA_EXTENSIONS = {

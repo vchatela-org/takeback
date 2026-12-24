@@ -29,7 +29,7 @@ import json
 import logging
 from typing import Iterable, Optional
 
-from sqlalchemy import func, or_, text, update
+from sqlalchemy import bindparam, func, or_, text, update
 from sqlalchemy.orm import Session
 
 from app.models import ImportBatch, ImportStatus, Item
@@ -70,7 +70,7 @@ VOLATILE_FIELDS = {
     # Google: the music library and the videos played name a song or a video,
     # and both grow (app/importers/google_takeout.py).
     "music_played": ("Album", "Artiste", "Chaîne"),
-    "playlist_entry": ("Lien", "Artiste", "Chaîne"),
+    "playlist_entry": ("Artiste", "Chaîne"),
     "youtube_comment": ("Vidéo",),
     # Discord: a game is played again, a server gains channels.
     "discord_game": ("Temps de jeu (min)", "Dont acheté sur Discord (min)"),
@@ -250,6 +250,10 @@ def item_signature(source, item_type, category, timestamp, title, content, autho
     else:
         for label in volatile:
             fields.pop(label, None)
+    if item_type == "playlist_entry" and fields.get("Lien"):
+        # The video's id is only in its link, on music.youtube.com once the
+        # library names it as a song: same video, one address.
+        fields["Lien"] = fields["Lien"].replace("https://music.", "https://www.", 1)
     if item_type in VOLATILE_TIMESTAMP_TYPES:
         timestamp = None
     if item_type in TYPE_FAMILIES:
@@ -268,7 +272,16 @@ def assign_fingerprints(db: Session, batch_id: int) -> None:
     doesn't have to fit in memory at once, and committed per chunk so the
     SQLite write lock is never held long enough for a concurrent request to
     give up on it. Safe to re-run on a partly fingerprinted batch: every
-    fingerprint is recomputed from scratch before the occurrence suffix."""
+    fingerprint is recomputed from scratch before the occurrence suffix.
+
+    The batch's first item is written last, with the suffixes, and that is
+    left to the caller to commit (refresh_duplicates does): a stop at any
+    point leaves an item backfill() finds at the next start."""
+    items = Item.__table__
+    # Not the ORM's bulk update: it fails when a row is gone, its batch
+    # deleted or re-analyzed meanwhile.
+    write = update(items).where(items.c.id == bindparam("item_id")).values(fingerprint=bindparam("signature"))
+    first = None
     last_id = 0
     while True:
         rows = (
@@ -283,9 +296,16 @@ def assign_fingerprints(db: Session, batch_id: int) -> None:
         )
         if not rows:
             break
-        db.execute(update(Item), [{"id": row[0], "fingerprint": item_signature(*row[1:])} for row in rows])
+        values = [{"item_id": row[0], "signature": item_signature(*row[1:])} for row in rows]
+        if first is None:
+            first = values.pop(0)
+        if values:
+            db.execute(write, values)
         db.commit()
         last_id = rows[-1][0]
+    if first is None:
+        return
+    db.execute(write, [first])
 
     # Occurrence suffix for rows identical within this batch -- see the
     # module docstring. Ordered by id, i.e. parse order.
@@ -298,7 +318,6 @@ def assign_fingerprints(db: Session, batch_id: int) -> None:
         ),
         {"batch_id": batch_id},
     )
-    db.commit()
 
 
 def refresh_duplicates(db: Session, source: Optional[str]) -> None:
@@ -362,10 +381,14 @@ def backfill(db: Session) -> None:
     if not batches and not stale_sources:
         return
 
-    for batch_id, source in batches:
-        logger.info("Dedup backfill: fingerprinting batch %s (%s)", batch_id, source)
-        assign_fingerprints(db, batch_id)
-        stale_sources.add(source)
+    # One platform at a time, its visibility settled in the transaction that
+    # ends its last batch: a restart in between resumes with what is left.
+    for source in sorted({source for _, source in batches}, key=str):
+        for batch_id in (batch_id for batch_id, of in batches if of == source):
+            logger.info("Dedup backfill: fingerprinting batch %s (%s)", batch_id, source)
+            assign_fingerprints(db, batch_id)
+        refresh_duplicates(db, source)
+        stale_sources.discard(source)
     refresh_sources(db, stale_sources)
     logger.info(
         "Dedup backfill done: %d batch(es), %d duplicate item(s) hidden",
