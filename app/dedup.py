@@ -29,23 +29,52 @@ import json
 import logging
 from typing import Iterable, Optional
 
-from sqlalchemy import func, text, update
+from sqlalchemy import func, or_, text, update
 from sqlalchemy.orm import Session
 
 from app.models import ImportBatch, ImportStatus, Item
 
 logger = logging.getLogger(__name__)
 
+# Raise it with any change below that gives a stored item another fingerprint
+# (a type or a field added to these tables, an importer's id moved): the
+# fingerprints start with it, and backfill() recomputes those of an older
+# version at the next start -- a new export would otherwise match none of them.
+SIGNATURE_VERSION = 2
+_VERSION_PREFIX = f"{SIGNATURE_VERSION}-"
+
+_VINTED_ORDER = ("Statut", "Dernière mise à jour", "Vendeur", "Acheteur", "Porte-monnaie Vinted",
+                 "Mode de paiement", "Rôle")
+
 # item_type -> field labels left out of the fingerprint (see module docstring).
 VOLATILE_FIELDS = {
     "order_item": ("Statut", "Expédié le"),
     "digital_order": ("Statut",),
     "audible_order": ("Statut",),
-    "return": ("Date de remboursement",),
-    "return_status": ("Résolution", "Date de remboursement"),
-    # Kindle: a book's right revoked (refund, loan ended), a document deleted.
-    "kindle_book": ("Statut",),
+    # The purchase date comes from the order history, which can be asked for
+    # without the returns, or the returns without it.
+    "return": ("Date de remboursement", "Date d'achat"),
+    "return_status": ("Résolution", "Date de remboursement", "Date d'achat"),
+    # Kindle: a book's right revoked (refund, loan ended), a document deleted,
+    # a device's family named by a later session, a book by a later file.
+    "kindle_book": ("Statut", "Origine"),
     "kindle_document": ("Supprimé",),
+    "reading_session": ("Appareil",),
+    "kindle_highlight": ("Appareil", "Livre"),
+    "kindle_note": ("Appareil", "Livre"),
+    "kindle_bookmark": ("Appareil", "Livre"),
+    # A gift card gets spent, an address used or edited again, a credit used.
+    "gift_card": ("Solde restant", "Statut"),
+    "saved_address": ("Active", "Dernière commande", "Modifiée le"),
+    "audible_credit": ("Crédits", "Valeur", "Statut"),
+    # Google: the music library and the videos played name a song or a video,
+    # and both grow (app/importers/google_takeout.py).
+    "music_played": ("Album", "Artiste", "Chaîne"),
+    "playlist_entry": ("Lien", "Artiste", "Chaîne"),
+    "youtube_comment": ("Vidéo",),
+    # Discord: a game is played again, a server gains channels.
+    "discord_game": ("Temps de jeu (min)", "Dont acheté sur Discord (min)"),
+    "discord_server": ("Salons", "Propriétaire", "Langue"),
     "keep_note": ("Épinglé", "Archivé", "Corbeille"),
     # LinkedIn: a connection changes jobs, an endorsement gets accepted, a
     # position gets an end date or a reworded description.
@@ -62,10 +91,11 @@ VOLATILE_FIELDS = {
     "recommendation_given": ("Statut",),
     "event": ("Statut",),
     "learning_course": ("Terminé le", "Enregistré", "Notes"),
-    "message": ("Dossier",),
-    # A Reddit post or comment can still be awarded after the export.
-    "post": ("Visibilité", "Récompenses"),
-    "comment": ("Récompenses",),
+    "message": ("Dossier", "Adresse IP", "Réaction de"),
+    # A Reddit post or comment can still be awarded after the export, and
+    # only what was written lately comes with its IP address.
+    "post": ("Visibilité", "Récompenses", "Adresse IP"),
+    "comment": ("Récompenses", "Adresse IP"),
     # Reddit: a vote changed or withdrawn, an announcement read since.
     "post_vote": ("Vote",),
     "comment_vote": ("Vote",),
@@ -75,10 +105,11 @@ VOLATILE_FIELDS = {
     "inference": ("Valeur", "Description"),
     # Zalando: an order placed months ago turns "Fermé" into "Retour partiel"
     # once something is sent back, and the returned line's own state with it.
-    # Only those two churn: the price, the size, the article reference and the
-    # seller are fixed when the order is placed, so they stay in the
-    # fingerprint -- two same-named lines differing by size must stay distinct.
-    "zalando_order": ("Statut", "État de l'article"),
+    # A parcel gets its carrier and number once sent. The price, the size, the
+    # article reference and the seller are fixed when the order is placed, so
+    # they stay in the fingerprint -- two same-named lines differing by size
+    # must stay distinct.
+    "zalando_order": ("Statut", "État de l'article", "Expédié par", "Suivi"),
     # AliExpress: a line in delivery is received, closed or disputed by the
     # next export -- its state and closing move, the amount paid does not.
     "aliexpress_order": ("Statut", "Clôture", "Clôturée le"),
@@ -95,8 +126,8 @@ VOLATILE_FIELDS = {
     # Booking.com: a booking can be cancelled after an export, a trip grows a
     # stay, a review written later names the city, a property answers a
     # request (app/importers/booking.py).
-    "booking_stay": ("Statut", "Annulée", "Annulé le", "Voyage", "Ville", "Adresse", "Conditions d'annulation",
-                     "Message à l'établissement", "Demande spéciale"),
+    "booking_stay": ("Statut", "Annulée", "Annulé le", "Voyage", "Ville", "Pays", "Code pays", "Adresse",
+                     "Conditions d'annulation", "Message à l'établissement", "Demande spéciale"),
     # The stay a review is matched to, and its country, come from the stays.
     "booking_review": ("Séjour", "Pays"),
     # Airbnb: a reservation can be cancelled (and refunded) after an export,
@@ -108,11 +139,12 @@ VOLATILE_FIELDS = {
                        "Mode de paiement"),
     "airbnb_review": ("Séjour", "Ville", "Pays"),
     # Vinted: an order in progress is finalised or cancelled by the next
-    # export (and moves from one type to the other with it), a listing gains
-    # views and favourites.
-    "vinted_purchase": ("Statut", "Dernière mise à jour"),
-    "vinted_sale": ("Statut", "Dernière mise à jour"),
-    "vinted_cancelled_order": ("Statut", "Dernière mise à jour"),
+    # export (and moves from one type to the other with it: TYPE_FAMILIES),
+    # which also names the other member on the newest orders only; a listing
+    # gains views and favourites.
+    "vinted_purchase": _VINTED_ORDER,
+    "vinted_sale": _VINTED_ORDER,
+    "vinted_cancelled_order": _VINTED_ORDER,
     "vinted_listing": ("Vues", "Favoris", "État"),
     "vinted_conversation": ("Messages système",),
     "airbnb_review_received": ("Séjour", "Logement"),
@@ -128,13 +160,47 @@ VOLATILE_FIELDS = {
 # Item types dated by their latest occurrence rather than their creation (a
 # LinkedIn Learning course is dated by its last viewing): that date moves
 # from one export to the next, so it stays out of the fingerprint too.
-# A Doctolib reminder is dated by when it was done or deleted, if ever.
-VOLATILE_TIMESTAMP_TYPES = {"learning_course", "doctolib_health_reminder"}
+# A Doctolib reminder is dated by when it was done or deleted, if ever; a
+# Discord game by its last session, a server by a telemetry event Discord
+# stops exporting; an Audible credit by its use, by its issue until then.
+VOLATILE_TIMESTAMP_TYPES = {
+    "learning_course", "doctolib_health_reminder", "discord_game", "discord_server", "audible_credit",
+}
+
+# item_type -> columns left out of the fingerprint, for what an importer
+# writes there out of something other than the record itself.
+_KINDLE_COLUMNS = ("content", "author", "context")
+_KINDLE_ANNOTATIONS = {"kindle_highlight", "kindle_note", "kindle_bookmark"}
+VOLATILE_COLUMNS = {
+    # A thread and its members go by the name they have when the export is
+    # made: one renamed would count its every message again. The same text
+    # sent to two threads in the same second is still two messages, by their
+    # occurrence suffix.
+    "message": ("author", "context"),
+    # A book's title and author, when some file of the export names it: its
+    # ASIN or document id is in the fields.
+    **{item_type: _KINDLE_COLUMNS for item_type in
+       ("reading_session", "kindle_finished", "kindle_highlight", "kindle_note", "kindle_bookmark",
+        "kindle_book", "kindle_document")},
+    "audible_credit": ("context",),
+    "music_played": ("author",),
+    "playlist_entry": ("category", "title", "author"),
+    "youtube_comment": ("title",),
+    # The country, known when the export lists the trip.
+    "booking_stay": ("content", "author"),
+}
+
+# Item types a record moves between: one type (and no category) for the
+# fingerprint, or an order cancelled since would also stay a purchase.
+TYPE_FAMILIES = {
+    "vinted_purchase": "vinted_order", "vinted_sale": "vinted_order", "vinted_cancelled_order": "vinted_order",
+}
 
 # "*" for a source whose records are filled in progressively: every field
-# can be rewritten between two exports, so only the record's identity -- the
-# item_type, the timestamp and the `context` the importer puts its own id
-# in -- is left in the signature.
+# can be rewritten between two exports, and so can the title and the content
+# made out of them, so only the record's identity -- the item_type, the
+# timestamp and the `context` the importer puts its own id in -- is left in
+# the signature.
 ALL_FIELDS = "*"
 
 # Volatility is a property of how a SOURCE writes a record as much as of the
@@ -157,6 +223,14 @@ VOLATILE_FIELDS_BY_SOURCE.update({
     # A Netflix profile's settings (maturity, language, autoplay) can change at
     # any time: its name and creation date identify it.
     ("netflix", "netflix_profile"): ALL_FIELDS,
+    # An Uber ride can be tipped, adjusted or refunded after the export, and
+    # its amount in the main currency follows the closest exchange rate the
+    # export holds: the time it was requested, or an order's id, is its
+    # `context`.
+    **{("uber", item_type): ALL_FIELDS for item_type in
+       ("uber_trip", "uber_cancellation_fee", "uber_trip_canceled", "uber_eats_order", "uber_eats_canceled")},
+    # A server is renamed, a channel changes type.
+    ("discord", "message"): ("Type", "Serveur"),
 })
 
 _CHUNK = 5000
@@ -165,18 +239,27 @@ _CHUNK = 5000
 def item_signature(source, item_type, category, timestamp, title, content, author, context, fields_json) -> str:
     fields = json.loads(fields_json) if fields_json else {}
     volatile = VOLATILE_FIELDS_BY_SOURCE.get((source, item_type)) or VOLATILE_FIELDS.get(item_type, ())
+    columns = {"category": category, "title": title, "content": content, "author": author, "context": context}
+    for column in VOLATILE_COLUMNS.get(item_type, ()):
+        if column == "content" and item_type in _KINDLE_ANNOTATIONS and content != context:
+            continue  # the passage or the note itself, not the book's name
+        columns[column] = None
     if volatile is ALL_FIELDS:
         fields = {}
+        columns.update(title=None, content=None, author=None)
     else:
         for label in volatile:
             fields.pop(label, None)
     if item_type in VOLATILE_TIMESTAMP_TYPES:
         timestamp = None
+    if item_type in TYPE_FAMILIES:
+        item_type, columns["category"] = TYPE_FAMILIES[item_type], None
     payload = json.dumps(
-        [item_type, category, timestamp.isoformat() if timestamp else None, title, content, author, context, fields],
+        [item_type, columns["category"], timestamp.isoformat() if timestamp else None, columns["title"],
+         columns["content"], columns["author"], columns["context"], fields],
         ensure_ascii=False, sort_keys=True, default=str,
     )
-    return hashlib.sha1(payload.encode("utf-8")).hexdigest()
+    return _VERSION_PREFIX + hashlib.sha1(payload.encode("utf-8")).hexdigest()
 
 
 def assign_fingerprints(db: Session, batch_id: int) -> None:
@@ -254,16 +337,18 @@ def refresh_sources(db: Session, sources: Iterable[Optional[str]]) -> None:
 
 
 def backfill(db: Session) -> None:
-    """One-off at startup for items imported before deduplication existed:
-    fingerprint every finished batch that still has unfingerprinted items.
-    Items of a batch still pending/parsing are left alone -- they get theirs
-    when that batch finishes."""
+    """At startup, for items imported before deduplication existed or under
+    another SIGNATURE_VERSION: fingerprint every finished batch that holds
+    some. Until a source is done its items keep the visibility they had. Items
+    of a batch still pending/parsing are left alone -- they get theirs when
+    that batch finishes."""
     batches = (
         db.query(ImportBatch.id, ImportBatch.source)
         .filter(ImportBatch.status == ImportStatus.done)
         .filter(
             db.query(Item.id)
-            .filter(Item.batch_id == ImportBatch.id, Item.fingerprint.is_(None))
+            .filter(Item.batch_id == ImportBatch.id,
+                    or_(Item.fingerprint.is_(None), Item.fingerprint.notlike(f"{_VERSION_PREFIX}%")))
             .exists()
         )
         .all()
