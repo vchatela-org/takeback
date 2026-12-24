@@ -43,7 +43,7 @@ from urllib.parse import parse_qs, urlparse
 
 from app.importers.base import BaseImporter, NormalizedItem
 from app.importers.registry import register
-from app.importers.utils import iter_files, load_json, guess_media_type, resolve_media_uri
+from app.importers.utils import csv_dict_rows, iter_files, load_json, guess_media_type, resolve_media_uri
 
 logger = logging.getLogger(__name__)
 
@@ -416,15 +416,17 @@ class GoogleTakeoutImporter(BaseImporter):
     # Activity" folder itself, and that top folder name is localized: a
     # real French export confirmed the top folder is "Mon activité" and
     # (by the same pattern already confirmed in English and German exports)
-    # the per-service file inside is "Mon activité.json". The JSON's
+    # the per-service file inside is "Mon activité.json" -- or, as the HTML
+    # one of a real French export is named, "MonActivité". The JSON's
     # internal keys (header/title/titleUrl/time/...) stay in English in
     # every export regardless of locale, so nothing else here needs to
-    # change to support a new language -- just add its folder name below.
+    # change to support a new language -- just add its file name below.
+    _ACTIVITY_FILE_NAMES = ("My Activity", "MyActivity", "Mon activité", "MonActivité")
 
     def _parse_my_activity(self, root: Path) -> Iterator[NormalizedItem]:
         seen = set()
-        for filename in ("My Activity.json", "MyActivity.json", "Mon activité.json"):
-            for path in iter_files(root, filename):
+        for name in self._ACTIVITY_FILE_NAMES:
+            for path in iter_files(root, f"{name}.json"):
                 if path in seen:
                     continue
                 seen.add(path)
@@ -627,8 +629,8 @@ class GoogleTakeoutImporter(BaseImporter):
         if files is None:
             files = [
                 (path, path.parent.name)
-                for filename in ("My Activity.html", "MyActivity.html", "MonActivité.html")
-                for path in iter_files(root, filename)
+                for name in self._ACTIVITY_FILE_NAMES
+                for path in iter_files(root, f"{name}.html")
             ]
         for path, service in files:
             if path in seen:
@@ -681,8 +683,8 @@ class GoogleTakeoutImporter(BaseImporter):
             )
         else:
             logger.info(
-                "Google Takeout: My Activity HTML -- no file matched "
-                "('My Activity.html' / 'MyActivity.html' / 'MonActivité.html')"
+                "Google Takeout: My Activity HTML -- no file matched (%s, .html)",
+                " / ".join(self._ACTIVITY_FILE_NAMES),
             )
 
     def _parse_activity_div(self, div: Any, service: str) -> tuple:
@@ -1414,10 +1416,15 @@ class GoogleTakeoutImporter(BaseImporter):
 
     # -- Google Photos metadata sidecars -----------------------------------
     # "<Album>/<photo>.<ext>.supplemental-metadata.json" next to the actual
-    # media file it describes.
+    # media file it describes. Takeout caps the length of a file name, and the
+    # suffix is what gets cut: a long photo name leaves ".supplemental-me.json"
+    # or even ".s.json". The second "photo.jpg" of an album is "photo(1).jpg",
+    # described by "photo.jpg.supplemental-metadata(1).json".
 
     def _parse_photos(self, root: Path) -> Iterator[NormalizedItem]:
-        for path in iter_files(root, "*.supplemental-metadata.json"):
+        for path in iter_files(root, "*.json"):
+            if not _sidecar_match(path):
+                continue
             try:
                 data = load_json(path)
             except Exception:
@@ -1431,6 +1438,9 @@ class GoogleTakeoutImporter(BaseImporter):
 
     def _normalize_photo(self, root: Path, sidecar_path: Path, data: Dict[str, Any]) -> NormalizedItem:
         media_name = data.get("title") or sidecar_path.stem
+        number = _sidecar_match(sidecar_path).group("number")
+        if number:
+            media_name = f"{Path(media_name).stem}{number}{Path(media_name).suffix}"
         media_path = sidecar_path.parent / media_name
         media = []
         if media_path.is_file():
@@ -1453,6 +1463,15 @@ class GoogleTakeoutImporter(BaseImporter):
         )
 
 
+_SIDECAR_RE = re.compile(r"^.+\.\w{2,5}\.(?P<suffix>s[a-z-]*)(?P<number>\(\d+\))?\.json$", re.IGNORECASE)
+
+
+def _sidecar_match(path: Path) -> Optional[re.Match]:
+    """The name of a photo's metadata file, its suffix whole or cut short."""
+    match = _SIDECAR_RE.match(path.name)
+    return match if match and "supplemental-metadata".startswith(match.group("suffix").lower()) else None
+
+
 # ────────────────────────────────────────────────
 # YouTube's own folder: helpers
 # ────────────────────────────────────────────────
@@ -1463,9 +1482,7 @@ def _in_youtube_folder(path: Path) -> bool:
 
 
 def _csv_rows(path: Path) -> List[Dict[str, str]]:
-    import csv
-    with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as handle:
-        return [row for row in csv.DictReader(handle) if any((v or "").strip() for v in row.values())]
+    return [row for row in csv_dict_rows(path) if any((v or "").strip() for v in row.values())]
 
 
 def _col(row: Dict[str, str], *names: str) -> Optional[str]:

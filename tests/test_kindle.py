@@ -1,6 +1,6 @@
 import json
 import sys
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
@@ -159,7 +159,7 @@ def test_sessions_named_after_their_book(items):
     book = next(s for s in sessions if s.fields.get("ASIN") == "B0TESTBOOK")
     assert (book.content, book.author) == ("Penser vite", "Daniel Kahneman")
     assert book.fields["Lien"] == "https://www.amazon.fr/dp/B0TESTBOOK"
-    assert book.timestamp == datetime(2025, 3, 3, 21, 0, tzinfo=timezone.utc)
+    assert book.timestamp == datetime(2025, 3, 3, 21, 0)
 
 
 def test_finished_books_read_from_the_packed_key(items):
@@ -190,7 +190,7 @@ def test_library_one_book_per_asin_without_dictionaries(items):
     assert set(books) == {"B0TESTBOOK", "B0OTHERBK1"}
     bought = books["B0TESTBOOK"]
     # Dated by its first acquisition still active, not the revoked one.
-    assert bought.timestamp == datetime(2025, 1, 10, 10, 0, tzinfo=timezone.utc)
+    assert bought.timestamp == datetime(2025, 1, 10, 10, 0)
     assert (bought.content, bought.fields["Origine"], bought.fields["Statut"]) == ("Penser vite", "Achat", "Actif")
     revoked = books["B0OTHERBK1"]
     assert (revoked.content, revoked.context, revoked.fields["Statut"]) == ("B0OTHERBK1", "B0OTHERBK1", "Révoqué")
@@ -202,7 +202,7 @@ def test_personal_documents(items):
     assert (novel.content, novel.author) == ("Un roman: le sous-titre", "Marie Dupont")
     assert novel.fields["Format d'origine"] == "EPUB"
     assert novel.fields["Taille"] == "2.5 Mo"
-    assert novel.timestamp == datetime(2025, 2, 20, 10, 0, tzinfo=timezone.utc)
+    assert novel.timestamp == datetime(2025, 2, 20, 10, 0)
     assert docs[DOC_B].author is None  # "Unknown"
 
 
