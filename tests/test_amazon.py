@@ -1,5 +1,5 @@
 import sys
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -112,7 +112,7 @@ def test_prime_video_views_are_unquoted_and_deleted_ones_dropped(items):
     views = by_type(items, "prime_video_view")
     assert [v.content for v in views] == ["Auditions continue, Season 1", "Season 2 episode"]
     first = views[0]
-    assert first.timestamp == datetime(2024, 5, 8, 13, 16, 16, tzinfo=timezone.utc)
+    assert first.timestamp == datetime(2024, 5, 8, 13, 16, 16)
     assert first.fields == {"Durée vue": "15 min", "Appareil": "MIBOX3"}
     assert views[1].fields == {"Durée vue": "2 min"}  # no device recorded
 

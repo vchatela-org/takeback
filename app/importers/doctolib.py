@@ -65,6 +65,7 @@ from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
 from app.importers.base import BaseImporter, NormalizedItem
 from app.importers.registry import register
+from app.importers.utils import csv_dict_rows
 
 APPOINTMENT_TYPE = "doctolib_appointment"
 PATIENT_TYPE = "doctolib_patient"
@@ -158,8 +159,7 @@ def _get(row: Row, *names: str) -> Optional[str]:
 
 def _read_rows(path: Path) -> List[Row]:
     try:
-        with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as handle:
-            return [row for row in csv.DictReader(handle) if any((v or "").strip() for v in row.values() if v)]
+        return [row for row in csv_dict_rows(path) if any((v or "").strip() for v in row.values())]
     except (OSError, csv.Error):
         return []
 

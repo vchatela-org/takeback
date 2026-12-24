@@ -35,7 +35,9 @@ are read oldest first and a second's group is written as soon as the next
 second starts, so memory stays flat whatever the history's size.
 
 Times: naive timestamps are UTC (the importers write UTC, or the server's
-local time, which is UTC in the deployed container). Items without a real
+local time, which is UTC in the deployed container) -- except Uber's rides
+and orders (LOCAL_TIME_TYPES), which the export writes on the clock of the
+city they took place in: read as TAKEBACK_INFLUXDB_TZ. Items without a real
 date (before crud.NO_DATE_BEFORE) are left out. A day-precision item (a
 date without time, stats.has_time_of_day) is tagged `time_precision=day`
 and gets no local hour.
@@ -83,6 +85,11 @@ _READING_TRACKER = {
     "reading_session": ("kindle", "ebook"),
     "listening_session": ("audible", "audiobook"),
     "kindle_finished": ("kindle", "ebook"),
+}
+# Item types whose timestamp is a local time (see the module docstring).
+LOCAL_TIME_TYPES = {
+    stats.UBER_TRIP_TYPE, stats.UBER_CANCELLATION_FEE_TYPE, stats.UBER_EATS_ORDER_TYPE,
+    "uber_trip_canceled", "uber_eats_canceled", "uber_eats_item",
 }
 _TEXT_MAX = 250
 # The `title` of a Kindle personal document: its real name stays in Takeback.
@@ -279,8 +286,13 @@ def _zone(name: str) -> ZoneInfo:
     return ZoneInfo(name)
 
 
-def _local_fields(second: datetime) -> Dict[str, int]:
-    local = second.replace(tzinfo=timezone.utc).astimezone(_zone(settings.influxdb_tz))
+def _instant(second: datetime, is_local: bool = False) -> datetime:
+    """A naive timestamp as the instant it stands for."""
+    return second.replace(tzinfo=_zone(settings.influxdb_tz) if is_local else timezone.utc)
+
+
+def _local_fields(instant: datetime) -> Dict[str, int]:
+    local = instant.astimezone(_zone(settings.influxdb_tz))
     return {"local_hour": local.hour, "local_weekday": local.isoweekday()}
 
 
@@ -296,8 +308,7 @@ def _title(row: ExportRow, titles: Dict[str, str]) -> Optional[str]:
     return titles.get(row.context, row.context) if row.context else None
 
 
-def _flush(series: Series, second: datetime, group: Dict) -> Iterator[str]:
-    epoch = int(second.replace(tzinfo=timezone.utc).timestamp())
+def _flush(series: Series, group: Dict) -> Iterator[str]:
     types = {**COMMON_FIELDS, **series.field_types}
     for acc in group.values():
         fields: Dict[str, Any] = dict(acc["numbers"])
@@ -306,7 +317,7 @@ def _flush(series: Series, second: datetime, group: Dict) -> Iterator[str]:
         for name, values in acc["distinct"].items():
             fields[name] = len(values)
         fields.update(acc["common"])
-        yield format_line(series.measurement, acc["tags"], fields, types, epoch)
+        yield format_line(series.measurement, acc["tags"], fields, types, acc["epoch"])
 
 
 def series_lines(db: Session, series: Series, sources: Optional[Sequence[str]] = None) -> Iterator[str]:
@@ -317,7 +328,6 @@ def series_lines(db: Session, series: Series, sources: Optional[Sequence[str]] =
     titled = "title" in series.field_types
     # source -> its ASIN/document id -> title, read once per platform.
     titles: Dict[str, Dict[str, str]] = {}
-    local_fields: Dict[str, int] = {}
     for raw in crud.iter_export_rows(db, series.item_types, sources, details=series.details):
         row = ExportRow(raw)
         if series.include is not None and not series.include(row):
@@ -325,9 +335,8 @@ def series_lines(db: Session, series: Series, sources: Optional[Sequence[str]] =
         second = row.timestamp.replace(microsecond=0)
         if second != current:
             if group:
-                yield from _flush(series, current, group)
+                yield from _flush(series, group)
             current, group = second, {}
-            local_fields = _local_fields(second)
         if titled:
             if row.source not in titles:
                 titles[row.source] = crud.get_titles_by_asin(db, row.source)
@@ -336,12 +345,15 @@ def series_lines(db: Session, series: Series, sources: Optional[Sequence[str]] =
         common_tags = {"platform": row.source, "via": VIA, "user": settings.influxdb_user,
                        "time_precision": "day" if day_only else "second"}
         tags = {k: v for k, v in {**common_tags, **series.tags(row)}.items() if v not in (None, "")}
-        key = tuple(sorted(tags.items()))
+        instant = _instant(second, is_local=row.item_type in LOCAL_TIME_TYPES and not day_only)
+        epoch = int(instant.timestamp())
+        key = (epoch, *sorted(tags.items()))
         acc = group.get(key)
         if acc is None:
             acc = group[key] = {
-                "tags": tags, "numbers": defaultdict(float), "texts": defaultdict(set), "distinct": defaultdict(set),
-                "common": {} if day_only else local_fields,
+                "tags": tags, "epoch": epoch,
+                "numbers": defaultdict(float), "texts": defaultdict(set), "distinct": defaultdict(set),
+                "common": {} if day_only else _local_fields(instant),
             }
         for name, value in series.fields(row).items():
             if value is None or value == "":
@@ -359,7 +371,7 @@ def series_lines(db: Session, series: Series, sources: Optional[Sequence[str]] =
                 counted[name].add(value)
                 acc["distinct"][name].add(value)
     if group:
-        yield from _flush(series, current, group)
+        yield from _flush(series, group)
 
 
 def export(db: Session, sources: Optional[Sequence[str]] = None,

@@ -1,7 +1,13 @@
+import csv
 import json
+import logging
+import os
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, Iterator, Optional, Tuple
+
+logger = logging.getLogger(__name__)
 
 
 def fix_mojibake(value: Any) -> Any:
@@ -15,7 +21,8 @@ def fix_mojibake(value: Any) -> Any:
     if isinstance(value, list):
         return [fix_mojibake(v) for v in value]
     if isinstance(value, dict):
-        return {k: fix_mojibake(v) for k, v in value.items()}
+        # The keys too: string_map_data names its fields in them ("Créé le").
+        return {fix_mojibake(k): fix_mojibake(v) for k, v in value.items()}
     return value
 
 
@@ -27,6 +34,21 @@ def load_json(path: Path, fix_encoding: bool = False) -> Any:
 
 def iter_files(root: Path, pattern: str) -> Iterator[Path]:
     yield from sorted(root.rglob(pattern))
+
+
+def csv_dict_rows(path: Path) -> Iterator[Dict[str, str]]:
+    """{column: cell} rows of a CSV with a header line, whatever the bytes in
+    it. Cells past the last column (an unquoted comma in a value, a line of
+    separators) are dropped: DictReader files them as a list under a None
+    key, which no importer expects among its strings. When they held
+    something, the line's other values may be in the wrong columns: logged."""
+    shifted = 0
+    with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as handle:
+        for row in csv.DictReader(handle):
+            shifted += any(cell.strip() for cell in row.pop(None, None) or ())
+            yield row
+    if shifted:
+        logger.warning("%s: %d line(s) with more values than columns, read as they are", path.name, shifted)
 
 
 MEDIA_EXTENSIONS = {
@@ -120,10 +142,29 @@ def pick_message_content(raw_content: Optional[str], share_content: Optional[str
     return share_content or raw_content
 
 
+@lru_cache(maxsize=2)
+def _paths_by_name(root: str) -> Dict[str, str]:
+    """File name -> the first path (relative to root) of a file named so."""
+    paths: Dict[str, str] = {}
+    for folder, folders, files in os.walk(root):
+        folders.sort()
+        for name in sorted(files):
+            paths.setdefault(name, Path(folder, name).relative_to(root).as_posix())
+    return paths
+
+
+def forget_media_paths() -> None:
+    """Called around each parse: the files under an export's folder can have
+    changed since the last one, and the list is of no use after it."""
+    _paths_by_name.cache_clear()
+
+
 def resolve_media_uri(root: Path, uri: str) -> str | None:
     """Given a `uri` field from a Meta export JSON (relative path, possibly
     with a leading segment that doesn't exist at `root`), return a path
     relative to `root` if a matching file actually exists on disk."""
+    if uri.startswith(("http://", "https://")):
+        return None  # a link: a local file of the same name is another one
     candidate = (root / uri).resolve()
     try:
         candidate.relative_to(root.resolve())
@@ -132,11 +173,10 @@ def resolve_media_uri(root: Path, uri: str) -> str | None:
     if candidate.is_file():
         return Path(uri).as_posix()
     # Some exports nest the export root one level deeper than expected;
-    # fall back to matching by filename anywhere under root.
-    matches = list(root.rglob(Path(uri).name))
-    if matches:
-        return matches[0].relative_to(root).as_posix()
-    return None
+    # fall back to matching by filename anywhere under root. The names are
+    # listed once: an export uploaded without some of its parts can name tens
+    # of thousands of files that are not there.
+    return _paths_by_name(str(root)).get(Path(uri).name)
 
 
 # Every key a message's attachments can show up under. Facebook and

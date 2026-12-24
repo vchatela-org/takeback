@@ -68,6 +68,7 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tupl
 
 from app.importers.base import BaseImporter, NormalizedItem
 from app.importers.registry import register
+from app.importers.utils import csv_dict_rows
 
 TRIP_TYPE = "uber_trip"
 CANCELLATION_FEE_TYPE = "uber_cancellation_fee"
@@ -316,8 +317,7 @@ def order_canceled(status: Optional[str]) -> bool:
 
 def _read_rows(path: Path) -> List[Row]:
     try:
-        with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as handle:
-            return [row for row in csv.DictReader(handle) if any((v or "").strip() for v in row.values())]
+        return [row for row in csv_dict_rows(path) if any((v or "").strip() for v in row.values())]
     except (OSError, csv.Error):
         return []
 

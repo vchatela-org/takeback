@@ -36,16 +36,15 @@ alternate names tried, never a required column), since a category
 confirmed on ONE real export is not a guarantee every regional variant uses
 the exact same headers.
 """
-import csv
 import fnmatch
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional
 
 from app.importers.base import BaseImporter, NormalizedItem
 from app.importers.registry import register
-from app.importers.utils import iter_files, load_json
+from app.importers.utils import csv_dict_rows, iter_files, load_json
 
 
 def _parse_amazon_date(value: Optional[str]) -> Optional[datetime]:
@@ -55,15 +54,18 @@ def _parse_amazon_date(value: Optional[str]) -> Optional[datetime]:
     tolerate a trailing "Z", a plain date with no time component, or (only
     Kindle's start_timestamp/end_timestamp, confirmed on a real export) a
     raw epoch value -- scaled by magnitude rather than assumed to be a
-    fixed unit, since Amazon's own files aren't consistent about it."""
+    fixed unit, since Amazon's own files aren't consistent about it.
+    Always naive, in UTC: two dates of one export can then be compared,
+    whether or not each was written with its zone."""
     if not value or not value.strip():
         return None
     value = value.strip()
     if value.lstrip("-").isdigit():
         return _parse_epoch_any_unit(int(value))
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return parsed.astimezone(timezone.utc).replace(tzinfo=None) if parsed.tzinfo else parsed
+    except (ValueError, OverflowError):
         pass
     for fmt in ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S"):
         try:
@@ -85,19 +87,30 @@ def _parse_epoch_any_unit(value: int) -> Optional[datetime]:
     else:
         seconds = value
     try:
-        return datetime.fromtimestamp(seconds)
+        return datetime.fromtimestamp(seconds, timezone.utc).replace(tzinfo=None)
     except (ValueError, OSError, OverflowError):
         return None
+
+
+_THOUSANDS_RE = re.compile(r"^-?[1-9]\d{0,2}(?:,\d{3})+$")
 
 
 def _parse_amount(value: Optional[str]) -> Optional[float]:
     """Amazon uses "Not Available" as a placeholder in numeric columns
     (confirmed by the reference tool coercing it to NaN) -- anything that
-    doesn't parse as a plain number is treated as absent, never as 0."""
+    doesn't parse as a plain number is treated as absent, never as 0.
+    Whichever of "," and "." comes last is the decimal mark ("1,234.56",
+    "1.234,56", "12,34"), except a comma that can only group thousands
+    ("1,234", "1,234,567")."""
     if not value or not value.strip():
         return None
+    text = value.strip()
+    if _THOUSANDS_RE.match(text) or text.rfind(".") > text.rfind(","):
+        text = text.replace(",", "")
+    else:
+        text = text.replace(".", "").replace(",", ".")
     try:
-        return float(value.strip().replace(",", ""))
+        return float(text)
     except ValueError:
         return None
 
@@ -108,11 +121,6 @@ def _first_present(row: Dict[str, str], *keys: str) -> Optional[str]:
         if value and value.strip() and value.strip().lower() != "not available":
             return value.strip()
     return None
-
-
-def _read_csv_rows(path: Path) -> Iterator[Dict[str, str]]:
-    with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as f:
-        yield from csv.DictReader(f)
 
 
 # Amazon delivers one zip per category requested ("Your Orders.zip",
@@ -209,7 +217,7 @@ class AmazonImporter(BaseImporter):
                 continue
             seen_paths.add(path)
             try:
-                rows = list(_read_csv_rows(path))
+                rows = list(csv_dict_rows(path))
             except Exception:
                 continue
             for row in rows:
@@ -257,7 +265,7 @@ class AmazonImporter(BaseImporter):
         for pattern in ("Retail.OrderHistory*.csv", "Order History*.csv"):
             for path in iter_files(root, pattern):
                 try:
-                    rows = list(_read_csv_rows(path))
+                    rows = list(csv_dict_rows(path))
                 except Exception:
                     continue
                 for row in rows:
@@ -892,7 +900,7 @@ class AmazonImporter(BaseImporter):
         def rows(pattern: str) -> Iterator[Dict[str, str]]:
             for path in iter_files(root, pattern):
                 try:
-                    yield from list(_read_csv_rows(path))
+                    yield from list(csv_dict_rows(path))
                 except Exception:
                     continue
 
@@ -932,7 +940,7 @@ class AmazonImporter(BaseImporter):
         families: Dict[str, str] = {}
         for path in iter_files(root, "Kindle.Devices.ReadingSession*.csv"):
             try:
-                for row in _read_csv_rows(path):
+                for row in csv_dict_rows(path):
                     serial, family = _kindle_value(row, "device_serial_number"), _kindle_value(row, "device_family")
                     if serial and family:
                         families.setdefault(serial, family)

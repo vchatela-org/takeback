@@ -24,7 +24,7 @@ data instead of disappearing entirely.
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Union
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Union
 
 from app.importers.base import NormalizedItem
 from app.importers.utils import guess_media_type, load_json, resolve_media_uri
@@ -133,7 +133,7 @@ def _flatten_string_map(mapping: Dict[str, Any]) -> Dict[str, Any]:
     return fields
 
 
-def _record_timestamp(record: Dict[str, Any], entries_source: Optional[List[Any]]) -> Optional[datetime]:
+def _record_timestamp(record: Dict[str, Any], entries_source: Optional[Iterable[Any]]) -> Optional[datetime]:
     ts = record.get("timestamp")
     if ts is None and entries_source:
         for entry in entries_source:
@@ -160,7 +160,9 @@ def _normalize_record(root: Path, record: Dict[str, Any], category: str, item_ty
         timestamp = _record_timestamp(record, record["string_list_data"])
     elif isinstance(record.get("string_map_data"), dict):
         fields = _flatten_string_map(record["string_map_data"])
-        timestamp = _record_timestamp(record, None)
+        # A comment, a search or a login is dated by a field of its own
+        # ("Time": {"timestamp": 1735732800}), not by the record.
+        timestamp = _record_timestamp(record, record["string_map_data"].values())
     else:
         return None  # not a shape we recognize -- leave it to the raw-JSON fallback
 
