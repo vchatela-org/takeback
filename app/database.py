@@ -36,6 +36,9 @@ def _set_sqlite_pragmas(dbapi_connection, _record):
     cursor.execute("PRAGMA journal_mode=WAL")
     cursor.execute("PRAGMA synchronous=NORMAL")
     cursor.close()
+    # Case folding beyond ASCII for the search (used by app/crud.py).
+    dbapi_connection.create_function(
+        "unicode_lower", 1, lambda value: value.lower() if isinstance(value, str) else value, deterministic=True)
 
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
