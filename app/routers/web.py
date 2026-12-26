@@ -198,6 +198,8 @@ async def upload_one_file(batch_id: int, file: UploadFile = File(...), db: Sessi
     batch = crud.get_batch(db, batch_id)
     if not batch:
         raise HTTPException(status_code=404, detail="Import introuvable")
+    if batch.status != ImportStatus.pending:
+        raise HTTPException(status_code=409, detail="Cet import a déjà été lancé")
     if not file.filename.lower().endswith(".zip"):
         raise HTTPException(status_code=400, detail="Seules les archives .zip sont acceptées")
 
@@ -208,6 +210,8 @@ async def upload_one_file(batch_id: int, file: UploadFile = File(...), db: Sessi
         # the glob is the whole batch -- this file included.
         limits.check_batch_upload_size(batch_uploads(batch.id))
     except limits.UploadTooLarge as exc:
+        # A file refused for the import's total is on disk already.
+        upload_path.unlink(missing_ok=True)
         raise HTTPException(status_code=413, detail=str(exc))
     logger.info("Batch %s: saved upload %r -> %s (%d bytes on disk)", batch.id, file.filename, upload_path.name, written)
     return {"filename": file.filename, "bytes": written}
@@ -224,12 +228,16 @@ def finalize_import(batch_id: int, background_tasks: BackgroundTasks,
     batch = crud.get_batch(db, batch_id)
     if not batch:
         raise HTTPException(status_code=404, detail="Import introuvable")
+    if batch.status != ImportStatus.pending:
+        raise HTTPException(status_code=409, detail="Cet import a déjà été lancé")
 
-    upload_paths = batch_uploads(batch.id)
+    upload_paths = batch_uploads(batch_id)
     if not upload_paths:
         raise HTTPException(status_code=400, detail="Aucun fichier reçu pour cet import")
+    if not processing.claim(db, batch_id, ImportStatus.extracting, first_run=True):
+        raise HTTPException(status_code=409, detail="Cet import a déjà été lancé")
 
-    logger.info("Batch %s: finalizing with %d file(s) on disk", batch.id, len(upload_paths))
+    logger.info("Batch %s: finalizing with %d file(s) on disk", batch_id, len(upload_paths))
     background_tasks.add_task(processing.process_import, batch_id, upload_paths, password or None)
     return {"status": "started", "batch_id": batch_id}
 
@@ -282,14 +290,10 @@ def reanalyze(batch_id: int, background_tasks: BackgroundTasks, db: Session = De
     extract_dir = batch_extract_dir(batch_id)
     if not extract_dir.exists() or not any(extract_dir.iterdir()):
         raise HTTPException(status_code=400, detail="Aucun fichier extrait à réanalyser pour cet import")
-    # Flip the status now, not in the background task: the redirect below can
-    # be served before the task starts, and a page rendered as "done" never
-    # polls, so it would stay stale until a manual refresh.
-    batch.status = ImportStatus.parsing
-    batch.error_message = None
-    db.commit()
+    if not processing.claim(db, batch_id, ImportStatus.parsing):
+        raise HTTPException(status_code=409, detail="Cet import est déjà en cours de traitement")
     background_tasks.add_task(processing.reanalyze_import, batch_id)
-    return RedirectResponse(f"/imports/{batch.id}", status_code=303)
+    return RedirectResponse(f"/imports/{batch_id}", status_code=303)
 
 
 @router.post("/imports/{batch_id}/resume")
@@ -305,12 +309,10 @@ def resume(batch_id: int, background_tasks: BackgroundTasks,
         raise HTTPException(status_code=409, detail="Cet import est déjà en cours de traitement")
     if not batch_uploads(batch_id):
         raise HTTPException(status_code=400, detail="Plus aucune archive reçue pour cet import : relancez un import complet")
-    # As for a re-analysis: flipped here so the page polls from the start.
-    batch.status = ImportStatus.extracting
-    batch.error_message = None
-    db.commit()
+    if not processing.claim(db, batch_id, ImportStatus.extracting):
+        raise HTTPException(status_code=409, detail="Cet import est déjà en cours de traitement")
     background_tasks.add_task(processing.resume_import, batch_id, password or None)
-    return RedirectResponse(f"/imports/{batch.id}", status_code=303)
+    return RedirectResponse(f"/imports/{batch_id}", status_code=303)
 
 
 @router.get("/imports/{batch_id}/status", response_class=HTMLResponse)
@@ -326,9 +328,17 @@ def batch_status_fragment(batch_id: int, request: Request, db: Session = Depends
     return response
 
 
+DELETE_BUSY = "Cet import est en cours de traitement : attendez qu'il se termine pour le supprimer"
+
+
 @router.post("/imports/{batch_id}/delete")
 def batch_delete(batch_id: int, db: Session = Depends(get_db)):
-    source = crud.delete_batch(db, batch_id)
+    if anonymize.get_state(batch_id) == "building":
+        raise HTTPException(status_code=409, detail=DELETE_BUSY)
+    try:
+        source = crud.delete_batch(db, batch_id)
+    except crud.BatchBusy:
+        raise HTTPException(status_code=409, detail=DELETE_BUSY)
     if source is not None:
         processing.delete_batch_files(batch_id)
         # The copies this import held may have been the ones its platform
@@ -347,9 +357,13 @@ def start_anonymize(batch_id: int, background_tasks: BackgroundTasks, db: Sessio
     batch = crud.get_batch(db, batch_id)
     if not batch:
         raise HTTPException(status_code=404, detail="Import introuvable")
+    if batch.status in processing.IN_PROGRESS:
+        raise HTTPException(status_code=409, detail="Cet import est en cours de traitement")
     extract_dir = batch_extract_dir(batch_id)
     if not extract_dir.exists():
         raise HTTPException(status_code=400, detail="Fichiers de l'import introuvables")
+    if not anonymize.claim(batch_id):
+        raise HTTPException(status_code=409, detail="Une version anonymisée est déjà en préparation")
     background_tasks.add_task(anonymize.run_anonymize_job, batch_id, extract_dir, batch.source)
     return RedirectResponse(f"/imports/{batch.id}", status_code=303)
 

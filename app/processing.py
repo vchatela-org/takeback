@@ -1,6 +1,8 @@
+import itertools
 import json
 import logging
 import shutil
+import time
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -25,6 +27,24 @@ on_platform_changed: List[Callable[[str], None]] = []
 IN_PROGRESS = (ImportStatus.pending, ImportStatus.extracting, ImportStatus.parsing)
 
 
+def claim(db: Session, batch_id: int, status: ImportStatus, first_run: bool = False) -> bool:
+    """Mark a batch as taken by a job about to start, in one statement: of
+    two requests arriving together, only one gets it. Every job adds its own
+    items, so a second one would double each record. `first_run`: an import
+    just uploaded, still pending; otherwise any batch no job works on.
+
+    Flipped here rather than in the background task for the page too: it can
+    be served before the task starts, and rendered as "done" it never polls."""
+    query = db.query(ImportBatch).filter(ImportBatch.id == batch_id)
+    if first_run:
+        query = query.filter(ImportBatch.status == ImportStatus.pending)
+    else:
+        query = query.filter(ImportBatch.status.notin_(IN_PROGRESS))
+    claimed = query.update({"status": status, "error_message": None}, synchronize_session=False)
+    db.commit()
+    return claimed == 1
+
+
 def notify_platform_changed(source: Optional[str]) -> None:
     if not source:
         return
@@ -33,6 +53,46 @@ def notify_platform_changed(source: Optional[str]) -> None:
             callback(source)
         except Exception:
             logger.exception("Platform-changed hook failed for %s", source)
+
+
+# Pauses between the tries of _mark_failed, in seconds; each try waits up to
+# 30 s more for a locked database (app/database.py).
+_RETRY_PAUSES = (1, 5, 15, 60)
+
+
+def _mark_failed(batch_id: int, message: str) -> None:
+    """Record that a job failed, trying again when the database refuses the
+    write (locked, disk full). Left "en cours" with no job working on it, the
+    batch could be neither deleted nor started again before a restart."""
+    for pause in (*_RETRY_PAUSES, None):
+        db = SessionLocal()
+        try:
+            batch = db.get(ImportBatch, batch_id)
+            if batch:
+                batch.status = ImportStatus.error
+                batch.error_message = message[:2000]
+                db.commit()
+            return
+        except Exception:
+            logger.exception("Batch %s: could not record its failure", batch_id)
+        finally:
+            db.close()
+        if pause is not None:
+            time.sleep(pause)
+
+
+def _extract(upload_paths: List[Path], extract_dir: Path, password: Optional[str]) -> None:
+    """Extract the uploaded zips, all of them or nothing: a tree extracted in
+    part would be offered for re-analysis, and end as "done" with some of the
+    data missing."""
+    extract_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        # Bounded, and every member's target path checked to be inside
+        # extract_dir: see app/limits.py for why not `extractall`.
+        limits.extract_archive(upload_paths, extract_dir, password=password)
+    except Exception:
+        shutil.rmtree(extract_dir, ignore_errors=True)
+        raise
 
 
 def process_import(batch_id: int, upload_paths: List[Path], password: Optional[str] = None) -> None:
@@ -52,24 +112,21 @@ def process_import(batch_id: int, upload_paths: List[Path], password: Optional[s
     db = SessionLocal()
     extract_dir = batch_extract_dir(batch_id)
     keep_uploads = False
+    failure = None
     try:
         batch = db.get(ImportBatch, batch_id)
         batch.status = ImportStatus.extracting
         db.commit()
 
-        extract_dir.mkdir(parents=True, exist_ok=True)
         try:
             for upload_path in upload_paths:
                 size = upload_path.stat().st_size if upload_path.exists() else -1
                 logger.info("Extracting %s (%d bytes on disk)", upload_path.name, size)
-            # Bounded, and every member's target path checked to be inside
-            # extract_dir: see app/limits.py for why not `extractall`.
-            limits.extract_archive(upload_paths, extract_dir, password=password)
+            _extract(upload_paths, extract_dir, password)
         except limits.ArchivePasswordError as exc:
             logger.info("Batch %s: encrypted archive, %s", batch_id,
                         "wrong password" if password else "no password given")
             keep_uploads = True
-            shutil.rmtree(extract_dir, ignore_errors=True)
             batch.status = ImportStatus.error
             batch.error_message = str(exc)
             db.commit()
@@ -95,17 +152,18 @@ def process_import(batch_id: int, upload_paths: List[Path], password: Optional[s
         _detect_and_parse(db, batch, extract_dir)
     except Exception as exc:
         logger.exception("Import processing failed for batch %s", batch_id)
-        db.rollback()
-        batch = db.get(ImportBatch, batch_id)
-        if batch:
-            batch.status = ImportStatus.error
-            batch.error_message = str(exc)[:2000]
-            db.commit()
+        failure = str(exc)
     finally:
-        if not keep_uploads:
-            for upload_path in upload_paths:
-                upload_path.unlink(missing_ok=True)
+        # Closed first: its transaction would hold the lock _mark_failed needs.
         db.close()
+        try:
+            if not keep_uploads:
+                for upload_path in upload_paths:
+                    upload_path.unlink(missing_ok=True)
+        finally:
+            # After the zips: on a full disk, they are the room it needs.
+            if failure is not None:
+                _mark_failed(batch_id, failure)
 
 
 def reanalyze_import(batch_id: int) -> None:
@@ -146,11 +204,7 @@ def reanalyze_import(batch_id: int) -> None:
     except Exception as exc:
         logger.exception("Reanalysis failed for batch %s", batch_id)
         db.rollback()
-        batch = db.get(ImportBatch, batch_id)
-        if batch:
-            batch.status = ImportStatus.error
-            batch.error_message = str(exc)[:2000]
-            db.commit()
+        _mark_failed(batch_id, str(exc))
     finally:
         try:
             _notify_previous_platform(db, batch_id, previous_source)
@@ -168,16 +222,24 @@ def resume_import(batch_id: int, password: Optional[str] = None) -> None:
     partial and its items half written: both are dropped first, then the
     zips go through the whole import again, as if just uploaded."""
     upload_paths = batch_uploads(batch_id)
+    if not upload_paths:
+        _mark_failed(batch_id, "Plus aucune archive reçue pour cet import : relancez un import complet")
+        return
     db = SessionLocal()
     try:
         batch = db.get(ImportBatch, batch_id)
-        if not batch or not upload_paths:
+        if not batch:
             return
         logger.info("Batch %s: resuming from %d uploaded file(s)", batch_id, len(upload_paths))
         _clear_items(db, batch_id)
         batch.item_count = 0
         batch.error_message = None
         db.commit()
+    except Exception as exc:
+        logger.exception("Resuming failed for batch %s", batch_id)
+        db.rollback()
+        _mark_failed(batch_id, str(exc))
+        return
     finally:
         db.close()
     shutil.rmtree(batch_extract_dir(batch_id), ignore_errors=True)
@@ -186,6 +248,9 @@ def resume_import(batch_id: int, password: Optional[str] = None) -> None:
 
 INTERRUPTED_RESUME = ("L'import a été interrompu par un redémarrage de l'application. "
                       "Les archives reçues sont toujours là : vous pouvez le reprendre.")
+INTERRUPTED_UPLOAD = ("L'import a été interrompu par un redémarrage de l'application pendant l'envoi de ses fichiers : "
+                      "il en manque peut-être. Le reprendre n'importe que ceux déjà reçus ; pour un export complet, "
+                      "supprimez-le et relancez l'import.")
 INTERRUPTED_REANALYZE = ("L'analyse a été interrompue par un redémarrage de l'application. "
                          "Les fichiers extraits sont toujours là : vous pouvez la relancer.")
 INTERRUPTED_LOST = ("L'import a été interrompu par un redémarrage de l'application, avant d'avoir "
@@ -199,14 +264,17 @@ def recover_interrupted_imports() -> int:
     crash) and would otherwise show "en cours" and poll forever, with its
     re-analysis hidden. It becomes an error saying how to pick it up again:
     resume it from its zips when they are still there, re-analyze its
-    extracted files otherwise. Returns how many batches were recovered."""
+    extracted files otherwise. A pending batch with zips was cut off while
+    still uploading (INTERRUPTED_UPLOAD). Returns how many batches were recovered."""
     db = SessionLocal()
     try:
         batches = db.query(ImportBatch).filter(ImportBatch.status.in_(IN_PROGRESS)).all()
         for batch in batches:
             extract_dir = batch_extract_dir(batch.id)
             if batch_uploads(batch.id):
-                message = INTERRUPTED_RESUME
+                # A pending batch never got its last request: some of its
+                # files may be missing, which the message says.
+                message = INTERRUPTED_UPLOAD if batch.status == ImportStatus.pending else INTERRUPTED_RESUME
             elif extract_dir.exists() and any(extract_dir.iterdir()):
                 message = INTERRUPTED_REANALYZE
             else:
@@ -240,6 +308,21 @@ def _notify_previous_platform(db: Session, batch_id: int, previous_source: Optio
         logger.exception("Batch %s: could not refresh %s after the re-analysis", batch_id, previous_source)
 
 
+# Items written per transaction.
+WRITE_CHUNK = 200
+
+
+def _read_ahead(records, size: int = WRITE_CHUNK):
+    """The records, read by whole groups before any of a group is handed
+    out. An importer can spend a minute in one large file; asked for its next
+    record in the middle of a transaction, it would keep the database locked
+    for that long, and every other write (another import, a deletion) waits
+    30 s then fails. Groups line up with the commits of _detect_and_parse."""
+    iterator = iter(records)
+    while group := list(itertools.islice(iterator, size)):
+        yield from group
+
+
 def _clear_items(db: Session, batch_id: int) -> None:
     """Bulk-delete: plain Query.delete() skips ORM cascades, and SQLite
     doesn't enforce foreign keys by default, so MediaFile rows are deleted
@@ -263,7 +346,7 @@ def _detect_and_parse(db: Session, batch: ImportBatch, extract_dir: Path) -> Non
     db.commit()
 
     count = 0
-    for normalized in importer.parse(extract_dir):
+    for normalized in _read_ahead(importer.parse(extract_dir)):
         item = Item(
             batch_id=batch.id,
             source=importer.key,
@@ -287,7 +370,7 @@ def _detect_and_parse(db: Session, batch: ImportBatch, extract_dir: Path) -> Non
                 original_name=Path(relative_path).name,
             ))
         count += 1
-        if count % 200 == 0:
+        if count % WRITE_CHUNK == 0:
             db.commit()
     db.commit()
 
@@ -303,6 +386,11 @@ def _detect_and_parse(db: Session, batch: ImportBatch, extract_dir: Path) -> Non
 
 
 def delete_batch_files(batch_id: int) -> None:
-    extract_dir = batch_extract_dir(batch_id)
-    shutil.rmtree(extract_dir, ignore_errors=True)
+    # The zips of an import deleted before its end would otherwise stay on
+    # disk, and join the next import given the same id.
+    for upload_path in batch_uploads(batch_id):
+        upload_path.unlink(missing_ok=True)
     anonymize.delete_artifacts(batch_id)
+    # The tree last: it can take minutes, and while it is there no new import
+    # is given this id (crud.create_batch).
+    shutil.rmtree(batch_extract_dir(batch_id), ignore_errors=True)

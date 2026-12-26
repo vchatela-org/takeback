@@ -162,8 +162,10 @@ def test_finalize_without_a_password_passes_none(db, no_background):
     write_encrypted(new_batch_upload(batch.id))
     assert client.post(f"/imports/{batch.id}/finalize").status_code == 200
     assert no_background[-1][1][2] is None
-    # An empty field is no password either.
-    assert client.post(f"/imports/{batch.id}/finalize", data={"password": ""}).status_code == 200
+    # An empty field is no password either (its own import: one finalize each).
+    other = _batch(db)
+    write_encrypted(new_batch_upload(other.id))
+    assert client.post(f"/imports/{other.id}/finalize", data={"password": ""}).status_code == 200
     assert no_background[-1][1][2] is None
 
 

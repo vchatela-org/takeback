@@ -135,7 +135,9 @@ Imports run inside the app's process. An import still running when the app
 restarts (a redeploy, a crash) is marked interrupted at the next start, and
 its page offers to pick it up: **Reprendre l'import** starts it over from the
 zips it had received, without uploading them again; an interrupted
-re-analysis can simply be run again.
+re-analysis can simply be run again. An import being extracted or analysed
+cannot be deleted until it ends; deleting an import also removes the zips it
+had received.
 
 ## Usage
 

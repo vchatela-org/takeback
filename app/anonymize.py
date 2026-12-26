@@ -1217,6 +1217,16 @@ def anonymize_export(root: Path, dest_zip: Path, source_key: Optional[str] = Non
 # .building / .error / .zip marker files under data/anonymized/ IS the state)
 # ────────────────────────────────────────────────
 
+def claim(batch_id: int) -> bool:
+    """Set the `.building` marker for a job about to start. False when one is
+    running already: two jobs would write the same temporary file."""
+    try:
+        anonymized_artifact(batch_id, ".building").touch(exist_ok=False)
+    except FileExistsError:
+        return False
+    return True
+
+
 def run_anonymize_job(batch_id: int, extract_dir: Path, source_key: Optional[str]) -> None:
     building = anonymized_artifact(batch_id, ".building")
     error = anonymized_artifact(batch_id, ".error")

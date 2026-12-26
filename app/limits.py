@@ -26,6 +26,7 @@ from typing import Iterable, List, Optional
 
 import pyzipper
 from fastapi import UploadFile
+from fastapi.responses import JSONResponse
 
 from app.config import settings
 
@@ -100,7 +101,9 @@ async def stream_upload(upload: UploadFile, dest: Path, filename: str) -> int:
     Checking as the bytes arrive rather than afterwards matters: a request body
     with no length (chunked encoding) is exactly the shape that would otherwise
     be written in full before anyone looked at its size. A refused upload deletes
-    what it wrote, so a too-large file leaves nothing behind.
+    what it wrote, so a too-large file leaves nothing behind. The whole body is
+    already on disk by the time a route runs (FastAPI parses multipart forms into
+    temporary files); BodyLimit below is what stops that write early.
     """
     written = 0
     try:
@@ -190,3 +193,68 @@ def _extract_one(zip_path: Path, root: Path, secret: Optional[bytes], total: int
                     raise ArchivePasswordError(PASSWORD_WRONG) from exc
                 raise
     return total
+
+
+# Room for the form around the files: field names, the password, boundaries.
+_FORM_OVERHEAD = 1024 * 1024
+
+
+class _OverLimit(Exception):
+    """Raised while a body is read, past its limit."""
+
+
+class BodyLimit:
+    """Refuses a request body past what an upload may be, while it arrives.
+
+    FastAPI writes the whole body to a temporary file before a route runs, so
+    a check made by the route (stream_upload) comes too late to spare the disk.
+    This wrapper counts the bytes as they are received and stops the request
+    as soon as it passes the limit; a body declared too large is refused on
+    its first read. The answer is a 413 whatever the app would have said: a
+    failed body read becomes a 400 in FastAPI, so the app's answer is dropped.
+    A request that never reads its body (refused by the login first) is not
+    affected.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] != "POST":
+            return await self.app(scope, receive, send)
+        # The two routes taking a whole import at once; one file otherwise.
+        whole = scope["path"].rstrip("/").endswith("/imports")
+        max_mb = settings.max_batch_upload_mb if whole else settings.max_upload_mb
+        limit = max_mb * 1024 ** 2 + _FORM_OVERHEAD
+        declared = dict(scope["headers"]).get(b"content-length", b"").decode("latin-1")
+        received = 0
+        refused = False
+        started = False
+
+        async def limited():
+            nonlocal received, refused
+            message = await receive()
+            if message["type"] == "http.request" and not started:
+                received += len(message.get("body", b""))
+                if received > limit or (declared.isdigit() and int(declared) > limit):
+                    refused = True
+                    raise _OverLimit()
+            return message
+
+        async def answer(message):
+            # Once the app has started its own answer, the body is no longer
+            # refused: a second response start would be sent otherwise.
+            nonlocal started
+            if not refused:
+                started = True
+                await send(message)
+
+        try:
+            await self.app(scope, limited, answer)
+        except Exception:
+            if not refused:
+                raise
+        if refused:
+            response = JSONResponse({"detail": f"L'envoi dépasse la taille maximale ({max_mb} Mo)."},
+                                    status_code=413)
+            await response(scope, receive, send)
