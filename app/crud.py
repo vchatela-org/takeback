@@ -6,6 +6,7 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from app import importers
+from app.database import batch_has_files
 from app.models import ImportBatch, Item, ImportStatus, MediaFile, SyncRun
 from app.stats import NETWORK_CATEGORIES
 
@@ -76,6 +77,14 @@ def _scope(query, source: Optional[str] = None, batch_id: Optional[int] = None):
 def create_batch(db: Session, original_filename: str) -> ImportBatch:
     batch = ImportBatch(original_filename=original_filename, status=ImportStatus.pending)
     db.add(batch)
+    db.flush()
+    # SQLite gives the id of a deleted last import to the next one, while its
+    # files may still be on disk: a large tree takes minutes to delete, and a
+    # restart can cut that short. An id is free once no file carries it. The
+    # flush holds the write lock, so no other import gets the same one.
+    while batch_has_files(batch.id):
+        batch.id += 1
+        db.flush()
     db.commit()
     db.refresh(batch)
     return batch

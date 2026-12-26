@@ -263,6 +263,9 @@
       }
 
       setProgress(totalBytes, totalBytes, 'Fusion et lancement de l’analyse…');
+      // Past this point the import may be running, or done, even when no
+      // answer comes back: it is no longer this page's to delete.
+      batchId = null;
       // The password goes with this last request only, to the extraction.
       const finalizeBody = new FormData();
       if (passwordInput.value) finalizeBody.append('password', passwordInput.value);
@@ -271,8 +274,7 @@
 
       window.location.href = '/imports/' + batch_id;
     } catch (err) {
-      // Nothing can pick this upload up again: the server refuses if the
-      // analysis had started after all.
+      // Nothing can pick this upload up again.
       if (batchId) fetch('/imports/' + batchId + '/delete', { method: 'POST' }).catch(function () {});
       progressWrap.hidden = true;
       errorBox.hidden = false;

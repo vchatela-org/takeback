@@ -2,6 +2,7 @@ import itertools
 import json
 import logging
 import shutil
+import time
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -54,6 +55,32 @@ def notify_platform_changed(source: Optional[str]) -> None:
             logger.exception("Platform-changed hook failed for %s", source)
 
 
+# Pauses between the tries of _mark_failed, in seconds; each try waits up to
+# 30 s more for a locked database (app/database.py).
+_RETRY_PAUSES = (1, 5, 15, 60)
+
+
+def _mark_failed(batch_id: int, message: str) -> None:
+    """Record that a job failed, trying again when the database refuses the
+    write (locked, disk full). Left "en cours" with no job working on it, the
+    batch could be neither deleted nor started again before a restart."""
+    for pause in (*_RETRY_PAUSES, None):
+        db = SessionLocal()
+        try:
+            batch = db.get(ImportBatch, batch_id)
+            if batch:
+                batch.status = ImportStatus.error
+                batch.error_message = message[:2000]
+                db.commit()
+            return
+        except Exception:
+            logger.exception("Batch %s: could not record its failure", batch_id)
+        finally:
+            db.close()
+        if pause is not None:
+            time.sleep(pause)
+
+
 def _extract(upload_paths: List[Path], extract_dir: Path, password: Optional[str]) -> None:
     """Extract the uploaded zips, all of them or nothing: a tree extracted in
     part would be offered for re-analysis, and end as "done" with some of the
@@ -85,6 +112,7 @@ def process_import(batch_id: int, upload_paths: List[Path], password: Optional[s
     db = SessionLocal()
     extract_dir = batch_extract_dir(batch_id)
     keep_uploads = False
+    failure = None
     try:
         batch = db.get(ImportBatch, batch_id)
         batch.status = ImportStatus.extracting
@@ -124,17 +152,18 @@ def process_import(batch_id: int, upload_paths: List[Path], password: Optional[s
         _detect_and_parse(db, batch, extract_dir)
     except Exception as exc:
         logger.exception("Import processing failed for batch %s", batch_id)
-        db.rollback()
-        batch = db.get(ImportBatch, batch_id)
-        if batch:
-            batch.status = ImportStatus.error
-            batch.error_message = str(exc)[:2000]
-            db.commit()
+        failure = str(exc)
     finally:
-        if not keep_uploads:
-            for upload_path in upload_paths:
-                upload_path.unlink(missing_ok=True)
+        # Closed first: its transaction would hold the lock _mark_failed needs.
         db.close()
+        try:
+            if not keep_uploads:
+                for upload_path in upload_paths:
+                    upload_path.unlink(missing_ok=True)
+        finally:
+            # After the zips: on a full disk, they are the room it needs.
+            if failure is not None:
+                _mark_failed(batch_id, failure)
 
 
 def reanalyze_import(batch_id: int) -> None:
@@ -175,11 +204,7 @@ def reanalyze_import(batch_id: int) -> None:
     except Exception as exc:
         logger.exception("Reanalysis failed for batch %s", batch_id)
         db.rollback()
-        batch = db.get(ImportBatch, batch_id)
-        if batch:
-            batch.status = ImportStatus.error
-            batch.error_message = str(exc)[:2000]
-            db.commit()
+        _mark_failed(batch_id, str(exc))
     finally:
         try:
             _notify_previous_platform(db, batch_id, previous_source)
@@ -197,16 +222,24 @@ def resume_import(batch_id: int, password: Optional[str] = None) -> None:
     partial and its items half written: both are dropped first, then the
     zips go through the whole import again, as if just uploaded."""
     upload_paths = batch_uploads(batch_id)
+    if not upload_paths:
+        _mark_failed(batch_id, "Plus aucune archive reçue pour cet import : relancez un import complet")
+        return
     db = SessionLocal()
     try:
         batch = db.get(ImportBatch, batch_id)
-        if not batch or not upload_paths:
+        if not batch:
             return
         logger.info("Batch %s: resuming from %d uploaded file(s)", batch_id, len(upload_paths))
         _clear_items(db, batch_id)
         batch.item_count = 0
         batch.error_message = None
         db.commit()
+    except Exception as exc:
+        logger.exception("Resuming failed for batch %s", batch_id)
+        db.rollback()
+        _mark_failed(batch_id, str(exc))
+        return
     finally:
         db.close()
     shutil.rmtree(batch_extract_dir(batch_id), ignore_errors=True)
@@ -353,10 +386,11 @@ def _detect_and_parse(db: Session, batch: ImportBatch, extract_dir: Path) -> Non
 
 
 def delete_batch_files(batch_id: int) -> None:
-    extract_dir = batch_extract_dir(batch_id)
-    shutil.rmtree(extract_dir, ignore_errors=True)
     # The zips of an import deleted before its end would otherwise stay on
     # disk, and join the next import given the same id.
     for upload_path in batch_uploads(batch_id):
         upload_path.unlink(missing_ok=True)
     anonymize.delete_artifacts(batch_id)
+    # The tree last: it can take minutes, and while it is there no new import
+    # is given this id (crud.create_batch).
+    shutil.rmtree(batch_extract_dir(batch_id), ignore_errors=True)

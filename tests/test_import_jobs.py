@@ -12,6 +12,7 @@ from html import unescape
 import pyzipper
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 from app import anonymize, crud, importers, limits, processing
 from app.config import settings
@@ -414,3 +415,94 @@ def test_an_app_that_answers_before_reading_keeps_its_answer():
         asyncio.run(limits.BodyLimit(answers_first)(scope, receive, send))
     starts = [message for message in sent if message["type"] == "http.response.start"]
     assert [message["status"] for message in starts] == [202]
+
+
+def test_an_import_started_while_the_last_one_is_deleted_keeps_its_zips(importer, monkeypatch):
+    """SQLite gives the new import the id just freed, while the old tree is
+    still being removed."""
+    old = _start_with_zip(_zip(**{"old.txt": "x"}))
+    client.post(f"/imports/{old}/finalize")
+    tree = batch_extract_dir(old)
+    assert tree.exists()
+    removing, go_on = threading.Event(), threading.Event()
+    rmtree = processing.shutil.rmtree
+
+    def slow_rmtree(path, *args, **kwargs):
+        if path == tree:
+            removing.set()
+            go_on.wait(10)
+        return rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(processing.shutil, "rmtree", slow_rmtree)
+    deletion = threading.Thread(target=client.post, args=(f"/imports/{old}/delete",),
+                                kwargs={"follow_redirects": False})
+    deletion.start()
+    assert removing.wait(10)
+    new = _start_with_zip(_zip(**{"first.txt": "x"}))
+    go_on.set()
+    deletion.join(10)
+    client.post(f"/imports/{new}/upload-file", files={"file": ("second.zip", _zip(**{"second.txt": "x"}))})
+    assert client.post(f"/imports/{new}/finalize").status_code == 200
+    assert sorted(p.name for p in batch_extract_dir(new).iterdir()) == ["first.txt", "second.txt"]
+
+
+@pytest.mark.parametrize("left", ["zip", "tree"])
+def test_files_left_by_a_deleted_import_do_not_join_the_next(importer, left):
+    """Left by an earlier version, or by a restart in the middle of a deletion."""
+    old = _start()
+    assert client.post(f"/imports/{old}/delete", follow_redirects=False).status_code == 303
+    if left == "zip":
+        new_batch_upload(old).write_bytes(_zip(**{"old.txt": "x"}))
+    else:
+        batch_extract_dir(old).mkdir()
+        (batch_extract_dir(old) / "old.txt").write_text("x")
+    new = _start_with_zip(_zip(**{"new.txt": "x"}))
+    assert client.post(f"/imports/{new}/finalize").status_code == 200
+    assert [p.name for p in batch_extract_dir(new).iterdir()] == ["new.txt"]
+
+
+def _short_wait(dbapi_connection, _record, _proxy):
+    dbapi_connection.execute("PRAGMA busy_timeout = 50")
+
+
+def _usual_wait(dbapi_connection, _record):
+    dbapi_connection.execute("PRAGMA busy_timeout = 30000")
+
+
+@pytest.mark.parametrize("job", ["import", "reanalyze", "resume"])
+def test_a_failed_job_ends_even_when_the_database_is_locked(importer, monkeypatch, db, job):
+    """Left "en cours", the import could not be deleted before a restart."""
+    batch_id = _start_with_zip(_zip(**{"a.txt": "x"}))
+    if job == "reanalyze":
+        client.post(f"/imports/{batch_id}/finalize")
+    elif job == "resume":
+        db.query(ImportBatch).filter(ImportBatch.id == batch_id).update({"status": ImportStatus.error})
+        db.commit()
+    db.close()
+    lock = sqlite3.connect(engine.url.database, isolation_level=None, check_same_thread=False)
+    pauses = []
+
+    def locked(*_args):
+        lock.execute("BEGIN IMMEDIATE")
+        raise ValueError("the job failed")
+
+    def pause(seconds):
+        pauses.append(seconds)
+        lock.execute("ROLLBACK")
+
+    if job == "import":
+        monkeypatch.setattr(importer, "parse", locked)
+    else:
+        monkeypatch.setattr(processing, "_clear_items", locked)
+    monkeypatch.setattr(processing.time, "sleep", pause)
+    event.listen(engine, "checkout", _short_wait)
+    event.listen(engine, "checkin", _usual_wait)
+    try:
+        client.post(f"/imports/{batch_id}/{'finalize' if job == 'import' else job}", follow_redirects=False)
+    finally:
+        event.remove(engine, "checkout", _short_wait)
+        event.remove(engine, "checkin", _usual_wait)
+        lock.close()
+    assert len(pauses) == 1
+    assert _status(batch_id) == "error"
+    assert client.post(f"/imports/{batch_id}/delete", follow_redirects=False).status_code == 303
