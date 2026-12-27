@@ -36,6 +36,9 @@ def _set_sqlite_pragmas(dbapi_connection, _record):
     cursor.execute("PRAGMA journal_mode=WAL")
     cursor.execute("PRAGMA synchronous=NORMAL")
     cursor.close()
+    # Case folding beyond ASCII for the search (used by app/crud.py).
+    dbapi_connection.create_function(
+        "unicode_lower", 1, lambda value: value.lower() if isinstance(value, str) else value, deterministic=True)
 
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
@@ -153,6 +156,12 @@ def new_batch_upload(batch_id: int) -> Path:
 def batch_uploads(batch_id: int) -> List[Path]:
     """Every zip uploaded so far for a batch, in name order."""
     return sorted(uploads_dir().glob(f"{int(batch_id)}-*.zip"))
+
+
+def batch_has_files(batch_id: int) -> bool:
+    """Whether any file on disk carries this batch id."""
+    return (batch_extract_dir(batch_id).exists() or bool(batch_uploads(batch_id))
+            or any(anonymized_dir().glob(f"{int(batch_id)}.*")))
 
 
 def anonymized_artifact(batch_id: int, suffix: str) -> Path:

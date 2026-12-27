@@ -21,7 +21,7 @@
   {% set fields = items_fields.get(item.id, {}) %}
   <a class="drill-item" href="/items/{{ item.id }}">
     {% if item.media_files and item.media_files[0].media_type == 'photo' %}
-    <img src="/media/{{ item.batch_id }}/{{ item.media_files[0].relative_path }}" class="browse-thumb" loading="lazy" alt="" />
+    <img src="/media/{{ item.batch_id }}/{{ item.media_files[0].relative_path | urlencode }}" class="browse-thumb" loading="lazy" alt="" />
     {% endif %}
     <div class="drill-main">
       <div class="drill-text">

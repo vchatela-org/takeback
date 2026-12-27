@@ -142,7 +142,7 @@
         <tr onclick="window.location='/items/{{ item.id }}'" class="browse-row">
           <td>
             {% if item.media_files and item.media_files[0].media_type == 'photo' %}
-            <img src="/media/{{ item.batch_id }}/{{ item.media_files[0].relative_path }}"
+            <img src="/media/{{ item.batch_id }}/{{ item.media_files[0].relative_path | urlencode }}"
                  class="browse-thumb" loading="lazy" alt="" />
             {% elif item.media_files %}
             <i class="bi bi-paperclip text-muted"></i>
@@ -191,7 +191,7 @@
         <tr onclick="window.location='/items/{{ item.id }}'" class="browse-row">
           <td>
             {% if item.media_files and item.media_files[0].media_type == 'photo' %}
-            <img src="/media/{{ item.batch_id }}/{{ item.media_files[0].relative_path }}"
+            <img src="/media/{{ item.batch_id }}/{{ item.media_files[0].relative_path | urlencode }}"
                  class="browse-thumb" loading="lazy" alt="" />
             {% elif item.media_files %}
             <i class="bi bi-paperclip text-muted"></i>

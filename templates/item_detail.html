@@ -97,13 +97,13 @@
       {% for media in item.media_files %}
       <div class="col">
         {% if media.media_type == 'photo' %}
-        <img src="/media/{{ item.batch_id }}/{{ media.relative_path }}" class="media-thumb w-100" alt="" />
+        <img src="/media/{{ item.batch_id }}/{{ media.relative_path | urlencode }}" class="media-thumb w-100" alt="" />
         {% elif media.media_type == 'video' %}
-        <video src="/media/{{ item.batch_id }}/{{ media.relative_path }}" class="w-100" controls></video>
+        <video src="/media/{{ item.batch_id }}/{{ media.relative_path | urlencode }}" class="w-100" controls></video>
         {% elif media.media_type == 'audio' %}
-        <audio src="/media/{{ item.batch_id }}/{{ media.relative_path }}" class="w-100" controls></audio>
+        <audio src="/media/{{ item.batch_id }}/{{ media.relative_path | urlencode }}" class="w-100" controls></audio>
         {% else %}
-        <a href="/media/{{ item.batch_id }}/{{ media.relative_path }}" target="_blank">
+        <a href="/media/{{ item.batch_id }}/{{ media.relative_path | urlencode }}" target="_blank">
           <i class="bi bi-file-earmark me-1"></i>{{ media.original_name }}
         </a>
         {% endif %}

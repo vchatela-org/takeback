@@ -6,6 +6,7 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from app import importers
+from app.database import batch_has_files
 from app.models import ImportBatch, Item, ImportStatus, MediaFile, SyncRun
 from app.stats import NETWORK_CATEGORIES
 
@@ -76,6 +77,14 @@ def _scope(query, source: Optional[str] = None, batch_id: Optional[int] = None):
 def create_batch(db: Session, original_filename: str) -> ImportBatch:
     batch = ImportBatch(original_filename=original_filename, status=ImportStatus.pending)
     db.add(batch)
+    db.flush()
+    # SQLite gives the id of a deleted last import to the next one, while its
+    # files may still be on disk: a large tree takes minutes to delete, and a
+    # restart can cut that short. An id is free once no file carries it. The
+    # flush holds the write lock, so no other import gets the same one.
+    while batch_has_files(batch.id):
+        batch.id += 1
+        db.flush()
     db.commit()
     db.refresh(batch)
     return batch
@@ -92,19 +101,34 @@ def get_batches(db: Session, source: Optional[str] = None) -> List[ImportBatch]:
     return query.order_by(ImportBatch.created_at.desc()).all()
 
 
+class BatchBusy(Exception):
+    """An import or a re-analysis is working on the batch."""
+
+
 def delete_batch(db: Session, batch_id: int) -> Optional[str]:
     """Deletes a batch and its items; returns its source (so the caller can
     re-elect the kept copies of that platform's duplicates), or None if
     there was no such batch. Bulk deletes, not the ORM cascade, which would
-    load every item of a large export into memory just to delete it."""
+    load every item of a large export into memory just to delete it.
+
+    Refused (BatchBusy) while a job works on the batch: the job would go on
+    writing files and items for a batch that is gone, or into the next one
+    given its id. The row goes first, so that no job can take the batch
+    meanwhile."""
     batch = db.get(ImportBatch, batch_id)
     if not batch:
         return None
     source = batch.source or ""
+    deleted = db.query(ImportBatch).filter(
+        ImportBatch.id == batch_id,
+        ImportBatch.status.notin_((ImportStatus.extracting, ImportStatus.parsing)),
+    ).delete(synchronize_session=False)
+    if deleted == 0:
+        db.rollback()
+        raise BatchBusy()
     item_ids = select(Item.id).where(Item.batch_id == batch_id)
     db.query(MediaFile).filter(MediaFile.item_id.in_(item_ids)).delete(synchronize_session=False)
     db.query(Item).filter(Item.batch_id == batch_id).delete(synchronize_session=False)
-    db.query(ImportBatch).filter(ImportBatch.id == batch_id).delete(synchronize_session=False)
     db.commit()
     return source
 
@@ -375,12 +399,15 @@ def _filter_items(
             func.strftime("%H:%M:%S", Item.timestamp) != "00:00:00",
         )
     if q:
-        like = f"%{q}%"
-        query = query.filter(
-            (Item.content.ilike(like))
-            | (Item.title.ilike(like))
-            | (Item.author.ilike(like))
-        )
+        columns = (Item.content, Item.title, Item.author)
+        if q.isascii():
+            query = query.filter(or_(*(column.icontains(q, autoescape=True) for column in columns)))
+        else:
+            # SQLite only knows the case of ASCII letters: "école" would not
+            # find "École". Slower (a Python call per row), so only when needed.
+            query = query.filter(or_(*(
+                func.unicode_lower(column).contains(q.lower(), autoescape=True) for column in columns
+            )))
     return query
 
 

@@ -160,9 +160,11 @@
           Supprime ce fichier et ses éléments. Ce qui figure aussi dans un autre import de la
           même plateforme reste visible.
         </p>
+        {% set busy = batch.status.value in ('extracting', 'parsing') %}
         <form method="post" action="/imports/{{ batch.id }}/delete"
               onsubmit="return confirm('Supprimer cet import et toutes ses données ?')">
-          <button type="submit" class="btn btn-outline-danger btn-sm">Supprimer l'import</button>
+          <button type="submit" class="btn btn-outline-danger btn-sm"
+                  {% if busy %}disabled title="Import en cours"{% endif %}>Supprimer l'import</button>
         </form>
       </div>
     </div>

@@ -53,11 +53,11 @@
     {% endfor %}
     {% for media in m.media_files %}
       {% if media.media_type == 'photo' %}
-      <img src="/media/{{ m.batch_id }}/{{ media.relative_path }}" class="media-thumb mt-1" loading="lazy" />
+      <img src="/media/{{ m.batch_id }}/{{ media.relative_path | urlencode }}" class="media-thumb mt-1" loading="lazy" />
       {% elif media.media_type == 'video' %}
-      <video src="/media/{{ m.batch_id }}/{{ media.relative_path }}" class="mt-1" style="max-width:100%" controls></video>
+      <video src="/media/{{ m.batch_id }}/{{ media.relative_path | urlencode }}" class="mt-1" style="max-width:100%" controls></video>
       {% else %}
-      <a href="/media/{{ m.batch_id }}/{{ media.relative_path }}" target="_blank" class="d-block mt-1">
+      <a href="/media/{{ m.batch_id }}/{{ media.relative_path | urlencode }}" target="_blank" class="d-block mt-1">
         <i class="bi bi-paperclip me-1"></i>{{ media.original_name }}
       </a>
       {% endif %}

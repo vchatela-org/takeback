@@ -1,9 +1,10 @@
 import logging
 
 from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import anonymize, i18n, processing, scheduler
+from app import anonymize, i18n, limits, processing, scheduler
 from app.__version__ import __version__
 from app.auth import auth, refuse
 from app.config import settings
@@ -41,6 +42,15 @@ async def _require_login(request: Request, call_next):
 
 
 @app.middleware("http")
+async def _same_site_writes(request: Request, call_next):
+    """Refuses a write sent by another site's page. The app's own pages send
+    "same-origin", scripts (curl) send nothing: neither is concerned."""
+    if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("sec-fetch-site") == "cross-site":
+        return JSONResponse({"detail": "Requête refusée : elle vient d'un autre site."}, status_code=403)
+    return await call_next(request)
+
+
+@app.middleware("http")
 async def _resolve_locale(request: Request, call_next):
     """Pick the language for this request once, before any handler renders.
 
@@ -56,8 +66,22 @@ async def _resolve_locale(request: Request, call_next):
     return await call_next(request)
 
 
+class ImportedFiles(StaticFiles):
+    """The files of the imports. A page held by an export is shown without its
+    scripts, apart from the app: it is served with a sandbox policy."""
+
+    _ACTIVE_TYPES = ("text/html", "application/xhtml", "image/svg", "text/xml", "application/xml")
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        if (response.media_type or "").startswith(self._ACTIVE_TYPES):
+            response.headers["Content-Security-Policy"] = "sandbox"
+        return response
+
+
+app.add_middleware(limits.BodyLimit)
 app.mount("/static", StaticFiles(directory="static"), name="static")
-app.mount("/media", StaticFiles(directory=str(imports_dir())), name="media")
+app.mount("/media", ImportedFiles(directory=str(imports_dir())), name="media")
 
 app.include_router(login.router)
 app.include_router(web.router)

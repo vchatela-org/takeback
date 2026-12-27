@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app import crud, dedup, processing, anonymize, limits
 from app.database import anonymized_artifact, batch_extract_dir, get_db, new_batch_upload
+from app.models import ImportStatus
 from app.schemas import ImportBatchOut
 
 router = APIRouter(prefix="/api/imports", tags=["imports"])
@@ -65,10 +66,18 @@ async def create_import(
     return batch
 
 
+DELETE_BUSY = "Cet import est en cours de traitement : attendez qu'il se termine pour le supprimer"
+
+
 @router.delete("/{batch_id}", status_code=204)
 def delete_import(batch_id: int, db: Session = Depends(get_db)):
     # "" for an import never recognized: deleted all the same.
-    source = crud.delete_batch(db, batch_id)
+    if anonymize.get_state(batch_id) == "building":
+        raise HTTPException(status_code=409, detail=DELETE_BUSY)
+    try:
+        source = crud.delete_batch(db, batch_id)
+    except crud.BatchBusy:
+        raise HTTPException(status_code=409, detail=DELETE_BUSY)
     if source is None:
         raise HTTPException(status_code=404, detail="Import introuvable")
     processing.delete_batch_files(batch_id)
@@ -90,6 +99,8 @@ def reanalyze_import(batch_id: int, background_tasks: BackgroundTasks, db: Sessi
     extract_dir = batch_extract_dir(batch_id)
     if not extract_dir.exists() or not any(extract_dir.iterdir()):
         raise HTTPException(status_code=400, detail="Aucun fichier extrait à réanalyser pour cet import")
+    if not processing.claim(db, batch_id, ImportStatus.parsing):
+        raise HTTPException(status_code=409, detail="Cet import est déjà en cours de traitement")
     background_tasks.add_task(processing.reanalyze_import, batch_id)
     return {"status": "started"}
 
@@ -99,9 +110,13 @@ def anonymize_import(batch_id: int, background_tasks: BackgroundTasks, db: Sessi
     batch = crud.get_batch(db, batch_id)
     if not batch:
         raise HTTPException(status_code=404, detail="Import introuvable")
+    if batch.status in processing.IN_PROGRESS:
+        raise HTTPException(status_code=409, detail="Cet import est en cours de traitement")
     extract_dir = batch_extract_dir(batch_id)
     if not extract_dir.exists():
         raise HTTPException(status_code=400, detail="Fichiers de l'import introuvables")
+    if not anonymize.claim(batch_id):
+        raise HTTPException(status_code=409, detail="Une version anonymisée est déjà en préparation")
     background_tasks.add_task(anonymize.run_anonymize_job, batch_id, extract_dir, batch.source)
     return {"status": "started"}
 
