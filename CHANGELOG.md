@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.17.1](https://github.com/vchatela-org/takeback/compare/v1.17.0...v1.17.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* keep importing past a bad row, keep dates right and count a record once across exports ([#134](https://github.com/vchatela-org/takeback/issues/134)) ([6c03afb](https://github.com/vchatela-org/takeback/commit/6c03afbf7802f6c6cd11db8d784b58c24d3f9b41))
+* keep imports apart, whole and started once ([#135](https://github.com/vchatela-org/takeback/issues/135)) ([f1cfbe0](https://github.com/vchatela-org/takeback/commit/f1cfbe0ac18c110e21d64daeb33f363a4814dfdd))
+
 ## [1.17.0](https://github.com/vchatela-org/takeback/compare/v1.16.1...v1.17.0) (2026-12-22)
 
 
