@@ -67,6 +67,7 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tupl
 
 from app.importers.base import BaseImporter, NormalizedItem
 from app.importers.registry import register
+from app.importers.utils import csv_dict_rows
 
 # (folder, file) pairs only Netflix's export is laid out with. One is enough to
 # recognize it: the download page does not let you pick themes today, but an
@@ -205,8 +206,7 @@ def _date_fr(value: Any) -> Optional[str]:
 
 def _read_rows(path: Path) -> List[Row]:
     try:
-        with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as handle:
-            return [row for row in csv.DictReader(handle) if any((v or "").strip() for v in row.values())]
+        return [row for row in csv_dict_rows(path) if any((v or "").strip() for v in row.values())]
     except (OSError, csv.Error):
         return []
 

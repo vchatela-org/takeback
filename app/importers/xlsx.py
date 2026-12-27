@@ -27,6 +27,9 @@ _PKG_REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 # a few megabytes; this only exists so a crafted one cannot fill memory.
 MAX_PART_BYTES = 256 * 1024 ** 2
 
+# Columns A to XFD: what the format allows, so no real cell is further right.
+MAX_COLUMNS = 16384
+
 # XML 1.0 forbids most control characters, even escaped: a cell holding one
 # would make the written workbook unreadable.
 # A translate table rather than a regex character class: the C0 range is
@@ -122,6 +125,8 @@ def _rows(zf: zipfile.ZipFile, part: str, strings: List[str]) -> Iterator[List[s
             for position, cell in enumerate(element.findall(f"{_MAIN}c")):
                 index = _column_index(cell.get("r"))
                 index = position if index is None else index
+                if index >= MAX_COLUMNS:
+                    continue
                 kind = cell.get("t")
                 value = cell.find(f"{_MAIN}v")
                 raw = value.text if value is not None and value.text is not None else ""

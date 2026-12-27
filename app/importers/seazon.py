@@ -311,19 +311,23 @@ class SeazonImporter(BaseImporter):
         return any(_DETECT_RE.match(path.name) for path in root.rglob("*") if path.is_file())
 
     def parse(self, root: Path) -> Iterator[NormalizedItem]:
-        logs = _rows(root / "seazon_log.json")
-        user = _one(root / "seazon_user.json")
-        taste = _one(root / _TASTE_FILE)
+        # The files sit side by side, at the root of the zip or in a folder of
+        # it (an export zipped again): wherever detect() found one.
+        base = next((path.parent for path in sorted(root.rglob("*"))
+                     if path.is_file() and _DETECT_RE.match(path.name)), root)
+        logs = _rows(base / "seazon_log.json")
+        user = _one(base / "seazon_user.json")
+        taste = _one(base / _TASTE_FILE)
         self._meal_names = _meal_names_by_id(logs)
         self._addresses = _address_by_id(user)
 
-        yield from self._parse_orders(_rows(root / "seazon_order.json"))
-        yield from self._parse_opinions(_rows(root / "seazon_opinion.json"))
-        yield from self._parse_plans(_rows(root / "seazon_plan.json"))
-        yield from self._parse_notifications(_rows(root / "seazon_notification.json"))
+        yield from self._parse_orders(_rows(base / "seazon_order.json"))
+        yield from self._parse_opinions(_rows(base / "seazon_opinion.json"))
+        yield from self._parse_plans(_rows(base / "seazon_plan.json"))
+        yield from self._parse_notifications(_rows(base / "seazon_notification.json"))
         yield from self._parse_logs(logs)
-        yield from self._parse_sessions(_rows(root / "seazon_session.json"))
-        yield from self._parse_tickets(_rows(root / "seazon_gorgias_ticket.json"))
+        yield from self._parse_sessions(_rows(base / "seazon_session.json"))
+        yield from self._parse_tickets(_rows(base / "seazon_gorgias_ticket.json"))
         yield from self._parse_coupons(user)
         yield from self._parse_taste(taste)
         yield from self._parse_profile(user, taste)
