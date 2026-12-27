@@ -66,6 +66,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from app.importers.base import BaseImporter, NormalizedItem
 from app.importers.registry import register
+from app.importers.utils import csv_dict_rows
 
 # Every file is "<uuid>-<name>.csv" -- the uuid is this export's id, so only the
 # half after it is a stable name.
@@ -281,8 +282,7 @@ def _read_rows(path: Path) -> List[Dict[str, str]]:
     if not path.is_file():
         return []
     try:
-        with open(path, "r", encoding="utf-8-sig", errors="replace", newline="") as handle:
-            return [row for row in csv.DictReader(handle)]
+        return list(csv_dict_rows(path))
     except (OSError, csv.Error):
         return []
 

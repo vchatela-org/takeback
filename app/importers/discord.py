@@ -29,7 +29,6 @@ Timestamps are UTC ("2024-02-10 14:27:24", the instant the message id itself
 encodes; the telemetry's quoted inside its string), kept naive like every
 other importer's.
 """
-import csv
 import json
 import re
 from collections import Counter
@@ -39,6 +38,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from app.importers.base import BaseImporter, NormalizedItem
 from app.importers.registry import register
+from app.importers.utils import csv_dict_rows
 
 _ACCOUNT_DIRS = ("account", "compte")
 _SERVER_DIRS = ("servers", "serveurs")
@@ -804,9 +804,7 @@ class DiscordImporter(BaseImporter):
                 if isinstance(message, dict):
                     yield message
         elif (folder / "messages.csv").is_file():
-            with open(folder / "messages.csv", "r", encoding="utf-8", newline="") as f:
-                for row in csv.DictReader(f):
-                    yield row
+            yield from csv_dict_rows(folder / "messages.csv")
 
 
 # -- anonymization (app/anonymize.py) -------------------------------------

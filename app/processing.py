@@ -1,16 +1,18 @@
 import json
 import logging
+import re
 import shutil
 import zipfile
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Any, Callable, List, Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import importers, anonymize, dedup, limits
 from app.database import SessionLocal, batch_extract_dir, batch_uploads
+from app.importers.utils import forget_media_paths
 from app.models import ImportBatch, ImportStatus, Item, MediaFile
 
 logger = logging.getLogger(__name__)
@@ -250,6 +252,29 @@ def _clear_items(db: Session, batch_id: int) -> None:
     db.commit()
 
 
+_SURROGATE_RE = re.compile(r"[\ud800-\udfff]")
+
+
+def _text(value: Any) -> Optional[str]:
+    """A text column's value as the database can store it. JSON can hold half
+    an emoji (a text cut in its middle by the platform): valid there, refused
+    by SQLite, and one of them would end the import. A value that is no text
+    (a title written as a number or an object) is kept as its JSON."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        value = json.dumps(value, ensure_ascii=False, default=str)
+    return _SURROGATE_RE.sub("\ufffd", value)
+
+
+def _utc(value: Optional[datetime]) -> Optional[datetime]:
+    """The column holds no zone: a time that carries one is brought to UTC
+    first, or its offset would just be dropped."""
+    if value is None or value.tzinfo is None:
+        return value
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
 def _detect_and_parse(db: Session, batch: ImportBatch, extract_dir: Path) -> None:
     importer = importers.detect(extract_dir)
     if importer is None:
@@ -262,20 +287,22 @@ def _detect_and_parse(db: Session, batch: ImportBatch, extract_dir: Path) -> Non
     batch.status = ImportStatus.parsing
     db.commit()
 
+    forget_media_paths()
     count = 0
     for normalized in importer.parse(extract_dir):
         item = Item(
             batch_id=batch.id,
             source=importer.key,
-            category=normalized.category,
+            category=_text(normalized.category),
             item_type=normalized.item_type,
-            timestamp=normalized.timestamp,
-            title=normalized.title,
-            content=normalized.content,
-            author=normalized.author,
-            context=normalized.context,
-            fields_json=json.dumps(normalized.fields, ensure_ascii=False, default=str) if normalized.fields else None,
-            raw_json=json.dumps(normalized.raw, ensure_ascii=False, default=str),
+            timestamp=_utc(normalized.timestamp),
+            title=_text(normalized.title),
+            content=_text(normalized.content),
+            author=_text(normalized.author),
+            context=_text(normalized.context),
+            fields_json=_text(json.dumps(normalized.fields, ensure_ascii=False, default=str))
+            if normalized.fields else None,
+            raw_json=_text(json.dumps(normalized.raw, ensure_ascii=False, default=str)),
         )
         db.add(item)
         db.flush()
@@ -290,6 +317,7 @@ def _detect_and_parse(db: Session, batch: ImportBatch, extract_dir: Path) -> Non
         if count % 200 == 0:
             db.commit()
     db.commit()
+    forget_media_paths()
 
     # Before flagging the batch done, so its items show up in the platform
     # views already deduplicated against the other imports of that platform.

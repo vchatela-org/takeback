@@ -184,7 +184,11 @@ The per-platform views therefore count each item once (`app/dedup.py`):
   soon as it appears, Seazon fills it in over its life (tracking number at
   dispatch, review after delivery, refund after cancellation) — for Seazon only
   the type, the date and the order identifier (`context`) identify the record,
-  every other field being left out;
+  every other field, the title and the content being left out (an Uber ride,
+  tipped or refunded after the export, works the same way);
+- so are the columns an importer fills from something other than the record
+  itself (`dedup.VOLATILE_COLUMNS`): the current name of a conversation and its
+  members, a Kindle title found elsewhere in the export;
 - two strictly identical rows **within one import** remain two items (occurrence
   suffix `:2`, `:3`...): as many copies are kept as the import containing the
   most of them, never the sum;
@@ -196,7 +200,8 @@ The per-platform views therefore count each item once (`app/dedup.py`):
 An import still being parsed appears in its platform only once finished
 (`is_duplicate` stays `NULL` until then). On the first start after the upgrade,
 existing imports are fingerprinted automatically (a catch-up logged at
-startup). An import's page says how many of its items appear in no other import,
+startup), and so are those of an older `dedup.SIGNATURE_VERSION`, raised
+whenever a change here gives a stored item another fingerprint. An import's page says how many of its items appear in no other import,
 and `/browse?batch_id=…` still browses one import alone, duplicates included.
 
 ## Anonymising an import to share it safely
@@ -299,7 +304,7 @@ browser.
 | `TAKEBACK_INFLUXDB_USER` | — | `user` tag of every point (shared-database convention) |
 | `TAKEBACK_INFLUXDB_AUTH_USER` | — | HTTP basic auth user, when InfluxDB has `auth-enabled` (set with the password, or neither) |
 | `TAKEBACK_INFLUXDB_AUTH_PASSWORD` | — | Its password (sent as a Basic header, never in the URL) |
-| `TAKEBACK_INFLUXDB_TZ` | `Europe/Paris` | Time zone of the `local_hour` / `local_weekday` fields |
+| `TAKEBACK_INFLUXDB_TZ` | `Europe/Paris` | Time zone of the `local_hour` / `local_weekday` fields, and of the Uber rides and orders (exported in local time) |
 | `TAKEBACK_INFLUXDB_PUSH_HOUR` | `3` | Hour (UTC) of the daily full push |
 | `TAKEBACK_INFLUXDB_CREATE_DATABASES` | `true` | Create missing databases (year-long shards). `CREATE DATABASE` needs InfluxDB admin: with HTTP auth on, set this to `false` and create a new database as an admin first. Until then, its points are left out (the push says so and ends in error) and the other databases are still written |
 
@@ -413,8 +418,9 @@ Rules, all covered by `tests/test_influx_export.py`:
   overwrite each other; they are summed into one point. `orders` counts each
   order once, in the first point holding it: the sum stays exact even for an
   order spanning two categories.
-- **Times** are UTC on the way in (as in Takeback); items with no real date and
-  duplicates from other imports are left out.
+- **Times** are UTC on the way in (as in Takeback), except Uber's rides and
+  orders, exported in local time and converted from `TAKEBACK_INFLUXDB_TZ`;
+  items with no real date and duplicates from other imports are left out.
 
 When: **two minutes after every start**, everything is rebuilt (a new version
 may have changed a series: no point of the old shape is left); **after every
