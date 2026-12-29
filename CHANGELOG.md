@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.17.2](https://github.com/vchatela-org/takeback/compare/v1.17.1...v1.17.2) (2026-12-29)
+
+
+### Dependencies
+
+* bump fastapi from 0.168.3 to 0.168.5 ([#138](https://github.com/vchatela-org/takeback/issues/138)) ([2fa94f2](https://github.com/vchatela-org/takeback/commit/2fa94f2fb0de8a46c7e0007a8a02db0aefb1461e))
+
 ## [1.17.1](https://github.com/vchatela-org/takeback/compare/v1.17.0...v1.17.1) (2026-12-27)
 
 
